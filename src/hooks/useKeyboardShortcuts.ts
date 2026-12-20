@@ -10,6 +10,14 @@ interface ShortcutHandlers {
   onToggleHud: () => void;
 }
 
+/**
+ * VLC-inspired keyboard shortcuts:
+ * - Space / K: Play / Pause
+ * - Left / Right: ±5s (Shift: ±30s, Ctrl: ±60s)
+ * - J / L: ±10s
+ * - Up / Down: Local volume ±5%
+ * - M: Mute, F: Fullscreen, H: HUD
+ */
 export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
   useEffect(() => {
     if (!handlers.enabled) return;
@@ -23,18 +31,29 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
         return;
       }
 
+      const step = e.ctrlKey || e.metaKey ? 60 : e.shiftKey ? 30 : 5;
+
       switch (e.code) {
         case 'Space':
+        case 'KeyK':
           e.preventDefault();
           handlers.onPlayPause();
           break;
         case 'ArrowLeft':
           e.preventDefault();
-          handlers.onSeekRelative(-5);
+          handlers.onSeekRelative(-step);
           break;
         case 'ArrowRight':
           e.preventDefault();
-          handlers.onSeekRelative(5);
+          handlers.onSeekRelative(step);
+          break;
+        case 'KeyJ':
+          e.preventDefault();
+          handlers.onSeekRelative(-10);
+          break;
+        case 'KeyL':
+          e.preventDefault();
+          handlers.onSeekRelative(10);
           break;
         case 'ArrowUp':
           e.preventDefault();

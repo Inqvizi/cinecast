@@ -5,9 +5,14 @@ use std::{
     time::Duration,
 };
 
-use tokio::{process::Command, sync::RwLock};
-use tracing::info;
+use tokio::{
+    process::Command,
+    sync::{OnceCell, RwLock},
+};
+use tracing::{info, warn};
 use uuid::Uuid;
+
+static CACHED_H264_ENCODER: OnceCell<String> = OnceCell::const_new();
 
 use crate::{
     error::AppError,
@@ -66,7 +71,7 @@ impl MediaSessionManager {
             ProcessRegistry::cleanup_temp_dir(&prev.work_dir);
         }
 
-        let info = probe_media(ffprobe_path, &file_path, revision).await?;
+        let mut info = probe_media(ffprobe_path, &file_path, revision).await?;
         let work_dir = temp_root.join(format!("media-{revision}"));
         let video_dir = work_dir.join("video");
         std::fs::create_dir_all(&video_dir)?;
@@ -76,40 +81,62 @@ impl MediaSessionManager {
         let playlist = video_dir.join("index.m3u8");
         let seg_pattern = video_dir.join("seg_%05d.ts");
 
-        // Lossless video remux (-c:v copy) into HLS event playlist.
-        let child = Command::new(ffmpeg_path)
-            .args(["-y", "-i"])
-            .arg(&file_path)
-            .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-sn",
-                "-c:v",
-                "copy",
-                "-f",
-                "hls",
-                "-hls_time",
-                "4",
-                "-hls_list_size",
-                "0",
-                "-hls_playlist_type",
-                "event",
-                "-hls_segment_filename",
-            ])
-            .arg(&seg_pattern)
-            .arg(&playlist)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
+        let transcode = needs_h264_transcode(&info.video.codec);
+        let encoder = if transcode { detect_h264_encoder(ffmpeg_path).await } else { "copy" };
+        info.video.transcoding = transcode;
+        info.video.video_encoder = encoder.to_string();
+
+        let mut cmd = Command::new(ffmpeg_path);
+        cmd.args(["-y", "-i"]).arg(&file_path).args(["-map", "0:v:0", "-an", "-sn"]);
+        append_video_encoder_args(&mut cmd, encoder);
+        cmd.args([
+            "-f",
+            "hls",
+            "-hls_time",
+            "4",
+            "-hls_list_size",
+            "0",
+            "-hls_playlist_type",
+            "event",
+            "-hls_flags",
+            "independent_segments",
+            "-start_number",
+            "0",
+            "-hls_segment_filename",
+        ])
+        .arg(&seg_pattern)
+        .arg(&playlist)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+        let child = cmd
             .spawn()
             .map_err(|err| AppError::Internal(format!("failed to spawn ffmpeg video: {err}")))?;
 
         processes.register("hls-video".into(), child).await;
-        wait_for_file(&playlist, Duration::from_secs(6)).await;
+        wait_for_file(&playlist, Duration::from_secs(10)).await;
 
-        info!(file = %info.file_name, rev = revision, "loaded Cinema Mode media session");
+        let mut started_audio = HashSet::new();
+        if !info.audio_tracks.is_empty() {
+            let audio_dir = work_dir.join("audio-0");
+            if let Err(err) =
+                spawn_audio_track(ffmpeg_path, processes, &file_path, 0, &audio_dir).await
+            {
+                warn!(error = %err, "failed to pre-warm audio track 0");
+            } else {
+                started_audio.insert(0);
+            }
+        }
+
+        info!(
+            file = %info.file_name,
+            rev = revision,
+            codec = %info.video.codec,
+            encoder = %info.video.video_encoder,
+            "loaded Cinema Mode media session"
+        );
 
         {
             let mut guard = self.session.write().await;
@@ -117,7 +144,7 @@ impl MediaSessionManager {
                 source_path: file_path,
                 work_dir,
                 info: info.clone(),
-                started_audio: HashSet::new(),
+                started_audio,
             });
         }
 
@@ -163,47 +190,8 @@ impl MediaSessionManager {
             (first, session.source_path.clone(), dir)
         };
 
-        let playlist = audio_dir.join("index.m3u8");
         if needs_spawn {
-            std::fs::create_dir_all(&audio_dir)?;
-            let seg_pattern = audio_dir.join("seg_%05d.ts");
-            let child = Command::new(ffmpeg_path)
-                .args(["-y", "-i"])
-                .arg(&source_path)
-                .args([
-                    "-map",
-                    &format!("0:a:{track_idx}"),
-                    "-vn",
-                    "-sn",
-                    "-c:a",
-                    "aac",
-                    "-ac",
-                    "2",
-                    "-b:a",
-                    "192k",
-                    "-f",
-                    "hls",
-                    "-hls_time",
-                    "4",
-                    "-hls_list_size",
-                    "0",
-                    "-hls_playlist_type",
-                    "event",
-                    "-hls_segment_filename",
-                ])
-                .arg(&seg_pattern)
-                .arg(&playlist)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|err| {
-                    AppError::Internal(format!("failed to spawn ffmpeg audio {track_idx}: {err}"))
-                })?;
-
-            processes.register(format!("hls-audio-{track_idx}"), child).await;
-            wait_for_file(&playlist, Duration::from_secs(6)).await;
+            spawn_audio_track(ffmpeg_path, processes, &source_path, track_idx, &audio_dir).await?;
         }
 
         Ok(audio_dir.join(file))
@@ -309,6 +297,197 @@ pub fn validate_safe_filename(name: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+pub fn needs_h264_transcode(codec: &str) -> bool {
+    !codec.eq_ignore_ascii_case("h264")
+}
+
+fn append_video_encoder_args(cmd: &mut Command, encoder: &str) {
+    match encoder {
+        "copy" => {
+            cmd.args(["-c:v", "copy"]);
+        }
+        "h264_nvenc" => {
+            cmd.args([
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p4",
+                "-rc",
+                "vbr",
+                "-cq",
+                "23",
+                "-b:v",
+                "0",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+            ]);
+        }
+        "h264_amf" => {
+            cmd.args([
+                "-c:v",
+                "h264_amf",
+                "-quality",
+                "speed",
+                "-rc",
+                "cqp",
+                "-qp_i",
+                "23",
+                "-qp_p",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+            ]);
+        }
+        "h264_qsv" => {
+            cmd.args([
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-global_quality",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+            ]);
+        }
+        _ => {
+            cmd.args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+            ]);
+        }
+    }
+}
+
+async fn detect_h264_encoder(ffmpeg_path: &str) -> &'static str {
+    let selected = CACHED_H264_ENCODER
+        .get_or_init(|| async {
+            for candidate in ["h264_nvenc", "h264_amf", "h264_qsv"] {
+                if probe_encoder(ffmpeg_path, candidate).await {
+                    info!(encoder = candidate, "selected hardware H.264 encoder");
+                    return candidate.to_string();
+                }
+            }
+            info!("no hardware H.264 encoder available, falling back to libx264");
+            "libx264".to_string()
+        })
+        .await;
+    selected.as_str()
+}
+
+async fn probe_encoder(ffmpeg_path: &str, encoder: &str) -> bool {
+    let fut = Command::new(ffmpeg_path)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=0.1:size=640x360:rate=24",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            encoder,
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+
+    matches!(tokio::time::timeout(Duration::from_secs(3), fut).await, Ok(Ok(status)) if status.success())
+}
+
+async fn spawn_audio_track(
+    ffmpeg_path: &str,
+    processes: &ProcessRegistry,
+    source_path: &Path,
+    track_idx: usize,
+    audio_dir: &Path,
+) -> Result<(), AppError> {
+    std::fs::create_dir_all(audio_dir)?;
+    let playlist = audio_dir.join("index.m3u8");
+    let seg_pattern = audio_dir.join("seg_%05d.ts");
+    let child = Command::new(ffmpeg_path)
+        .args(["-y", "-i"])
+        .arg(source_path)
+        .args([
+            "-map",
+            &format!("0:a:{track_idx}"),
+            "-vn",
+            "-sn",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-b:a",
+            "192k",
+            "-f",
+            "hls",
+            "-hls_time",
+            "4",
+            "-hls_list_size",
+            "0",
+            "-hls_playlist_type",
+            "event",
+            "-hls_flags",
+            "independent_segments",
+            "-start_number",
+            "0",
+            "-hls_segment_filename",
+        ])
+        .arg(&seg_pattern)
+        .arg(&playlist)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|err| {
+            AppError::Internal(format!("failed to spawn ffmpeg audio {track_idx}: {err}"))
+        })?;
+
+    processes.register(format!("hls-audio-{track_idx}"), child).await;
+    wait_for_file(&playlist, Duration::from_secs(8)).await;
+    Ok(())
+}
+
 async fn wait_for_file(path: &Path, timeout: Duration) {
     let start = tokio::time::Instant::now();
     while start.elapsed() < timeout {
@@ -332,7 +511,14 @@ mod tests {
             file_name: "movie.mkv".into(),
             duration: 120.0,
             revision: 3,
-            video: VideoStreamInfo { codec: "h264".into(), width: 1920, height: 1080, fps: 24.0 },
+            video: VideoStreamInfo {
+                codec: "h264".into(),
+                width: 1920,
+                height: 1080,
+                fps: 24.0,
+                transcoding: false,
+                video_encoder: "copy".into(),
+            },
             audio_tracks: vec![
                 AudioTrackInfo {
                     index: 0,
@@ -371,5 +557,14 @@ mod tests {
         assert!(validate_safe_filename("foo/bar.ts").is_err());
         assert!(validate_safe_filename("foo\\bar.ts").is_err());
         assert!(validate_safe_filename("").is_err());
+    }
+
+    #[test]
+    fn detects_codecs_requiring_h264_transcode() {
+        assert!(!needs_h264_transcode("h264"));
+        assert!(!needs_h264_transcode("H264"));
+        assert!(needs_h264_transcode("hevc"));
+        assert!(needs_h264_transcode("av1"));
+        assert!(needs_h264_transcode("vp9"));
     }
 }
