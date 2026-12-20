@@ -63,10 +63,14 @@ export interface MediaInfo {
   fileName: string;
   duration: number;
   revision: number;
+  hlsStartOffset: number;
+  hlsGeneration: number;
   video: VideoStreamInfo;
   audioTracks: AudioTrackInfo[];
   subtitles: SubtitleTrackInfo[];
 }
+
+export type CinemaTransport = 'mpv' | 'hls';
 
 export type TunnelStatus =
   | { state: 'stopped' }
@@ -79,6 +83,7 @@ export type ServerWsMessage =
       type: 'welcome';
       peerId: string;
       role: AuthRole;
+      streamToken: string;
       state: RoomState;
       participants: Participant[];
     }

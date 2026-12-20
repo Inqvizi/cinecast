@@ -16,10 +16,11 @@ import { TransportBar } from './components/TransportBar';
 import { useCinemaPlayer } from './hooks/useCinemaPlayer';
 import { useIdleControls } from './hooks/useIdleControls';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useMpvPlayer } from './hooks/useMpvPlayer';
 import { useRoomSocket, type AuthCredentials } from './hooks/useRoomSocket';
 import { useScreenShare } from './hooks/useScreenShare';
 import { getApiBaseUrl, isTauriHost } from './lib/env';
-import type { RoomMode, TunnelStatus } from './types/protocol';
+import type { CinemaTransport, RoomMode, TunnelStatus } from './types/protocol';
 
 interface HostBootstrap {
   serverPort: number;
@@ -27,6 +28,12 @@ interface HostBootstrap {
   roomKey: string;
   roomPin: string;
   lanUrls: string[];
+}
+
+interface HealthResponse {
+  binaries?: {
+    mpv?: string | null;
+  };
 }
 
 export default function App() {
@@ -40,6 +47,8 @@ export default function App() {
   const [hostBootstrap, setHostBootstrap] = useState<HostBootstrap | null>(null);
   const [remoteBaseUrl, setRemoteBaseUrl] = useState<string | null>(null);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [mpvAvailable, setMpvAvailable] = useState(false);
+  const [transport, setTransport] = useState<CinemaTransport>('hls');
 
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
     if (isTauriApp) return null;
@@ -80,7 +89,7 @@ export default function App() {
     }, 700);
   }, []);
 
-  // Host bootstrap over Tauri IPC.
+  // Host bootstrap + local binary availability (detect mpv for direct HTTP Range playback).
   useEffect(() => {
     if (!isTauriApp) return;
     let active = true;
@@ -93,6 +102,15 @@ export default function App() {
         if (!remoteBaseUrl) {
           setCredentials({ hostToken: info.hostToken, displayName: t('app.roleHost') });
         }
+        return fetch(`${getApiBaseUrl(info.serverPort)}/api/health`).then((r) =>
+          r.ok ? (r.json() as Promise<HealthResponse>) : null
+        );
+      })
+      .then((health) => {
+        if (!active || !health) return;
+        const hasMpv = Boolean(health.binaries?.mpv);
+        setMpvAvailable(hasMpv);
+        setTransport(hasMpv ? 'mpv' : 'hls');
       })
       .catch(() => {
         pushToast(t('errors.serverUnreachable'));
@@ -125,14 +143,37 @@ export default function App() {
   const isHost = !isRemoteViewer && (room.role === 'host' || isHostEnv);
   const canControl = isHost || !room.roomState.hostOnlyControl;
   const mode: RoomMode = room.roomState.mode;
+  const effectiveTransport: CinemaTransport = isTauriApp && mpvAvailable ? transport : 'hls';
 
   const cinema = useCinemaPlayer({
     videoRef,
     serverPort,
     remoteBaseUrl,
+    streamToken: room.streamToken,
+    hostToken: hostBootstrap?.hostToken ?? null,
     roomState: room.roomState,
     clock: room.clock,
-    active: room.authenticated && mode === 'cinema',
+    active: room.authenticated && mode === 'cinema' && effectiveTransport === 'hls',
+    onControl: (action, mediaTime) => {
+      if (canControl) room.sendControl(action, mediaTime);
+    },
+    onTelemetry: (driftMs, status) => room.sendTelemetry(driftMs, status),
+    onError: (msg) => pushToast(msg),
+  });
+
+  const mpv = useMpvPlayer({
+    active: room.authenticated && mode === 'cinema' && effectiveTransport === 'mpv',
+    serverPort,
+    remoteBaseUrl,
+    streamToken: room.streamToken,
+    mediaInfo: cinema.mediaInfo,
+    roomState: room.roomState,
+    clock: room.clock,
+    volume,
+    muted,
+    canControl,
+    activeAudioTrack: cinema.activeAudioTrack,
+    activeSubtitleId: cinema.activeSubtitleId,
     onControl: (action, mediaTime) => {
       if (canControl) room.sendControl(action, mediaTime);
     },
@@ -150,8 +191,13 @@ export default function App() {
     subscribeSignals: room.subscribeSignals,
   });
 
+  const displayCurrentTime = effectiveTransport === 'mpv' ? mpv.currentTime : cinema.currentTime;
+  const displayDuration = effectiveTransport === 'mpv' ? mpv.duration : cinema.duration;
+  const displayStatus = effectiveTransport === 'mpv' ? mpv.localStatus : cinema.localStatus;
+  const displayDriftMs = effectiveTransport === 'mpv' ? mpv.localDriftMs : cinema.localDriftMs;
+
   const activePlayback =
-    (mode === 'cinema' && room.roomState.isPlaying) ||
+    (mode === 'cinema' && room.roomState.isPlaying && effectiveTransport === 'hls') ||
     (mode === 'screen' && screen.activeStream !== null);
   const controlsVisible = useIdleControls(activePlayback, tracksOpen || shareOpen || joinOpen);
 
@@ -242,7 +288,7 @@ export default function App() {
     [serverPort, remoteBaseUrl, hostBootstrap, cinema, pushToast, t]
   );
 
-  // Browser / desktop HTML5 drag-and-drop for external .srt/.vtt subtitles.
+  // HTML5 drag-and-drop for external .srt/.vtt subtitles (host only).
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     if (!dragActive) setDragActive(true);
@@ -267,17 +313,17 @@ export default function App() {
   const handleTogglePlay = useCallback(() => {
     if (!canControl || mode !== 'cinema') return;
     const nextPlaying = !room.roomState.isPlaying;
-    room.sendControl(nextPlaying ? 'play' : 'pause', cinema.currentTime);
+    room.sendControl(nextPlaying ? 'play' : 'pause', displayCurrentTime);
     flashOsd(nextPlaying ? t('transport.play') : t('transport.pause'));
-  }, [canControl, mode, room, cinema.currentTime, flashOsd, t]);
+  }, [canControl, mode, room, displayCurrentTime, flashOsd, t]);
 
   const handleSeek = useCallback(
     (time: number) => {
       if (!canControl || mode !== 'cinema') return;
-      const clamped = Math.max(0, cinema.duration > 0 ? Math.min(cinema.duration, time) : time);
+      const clamped = Math.max(0, displayDuration > 0 ? Math.min(displayDuration, time) : time);
       room.sendControl('seek', clamped);
     },
-    [canControl, mode, room, cinema.duration]
+    [canControl, mode, room, displayDuration]
   );
 
   const handleSkipRelative = useCallback(
@@ -285,14 +331,14 @@ export default function App() {
       if (!canControl || mode !== 'cinema') return;
       const target = Math.max(
         0,
-        cinema.duration > 0
-          ? Math.min(cinema.duration, cinema.currentTime + deltaSec)
-          : cinema.currentTime + deltaSec
+        displayDuration > 0
+          ? Math.min(displayDuration, displayCurrentTime + deltaSec)
+          : displayCurrentTime + deltaSec
       );
       room.sendControl('seek', target);
       flashOsd(`${deltaSec > 0 ? '+' : ''}${deltaSec}s`);
     },
-    [canControl, mode, room, cinema.currentTime, cinema.duration, flashOsd]
+    [canControl, mode, room, displayCurrentTime, displayDuration, flashOsd]
   );
 
   const handleToggleFullscreen = useCallback(() => {
@@ -392,9 +438,11 @@ export default function App() {
       : null;
 
   const transcodeLabel =
-    mode === 'cinema' && cinema.mediaInfo?.video.transcoding
-      ? `${cinema.mediaInfo.video.codec.toUpperCase()} -> ${cinema.mediaInfo.video.videoEncoder}`
-      : null;
+    mode === 'cinema' && effectiveTransport === 'hls' && cinema.hlsSeeking
+      ? t('transport.hlsSeeking')
+      : mode === 'cinema' && effectiveTransport === 'hls' && cinema.mediaInfo?.video.transcoding
+        ? `${cinema.mediaInfo.video.codec.toUpperCase()} -> ${cinema.mediaInfo.video.videoEncoder}`
+        : null;
 
   return (
     <div
@@ -446,8 +494,11 @@ export default function App() {
 
       <PlayerStage
         mode={mode}
+        transport={effectiveTransport}
         isHost={isHost}
         hasMedia={cinema.mediaInfo !== null}
+        mediaInfo={cinema.mediaInfo}
+        mpvRunning={mpv.running}
         screenStream={screen.activeStream}
         activeSubtitle={cinema.activeSubtitle}
         subtitleUrl={subtitleUrl}
@@ -458,6 +509,8 @@ export default function App() {
         onOpenFile={isHostEnv ? () => void handleOpenFile() : undefined}
         onStartShare={isHost ? () => void screen.startSharing() : undefined}
         onJoinRoom={isTauriApp && !isRemoteViewer ? () => setJoinOpen(true) : undefined}
+        onReopenMpv={() => void mpv.reopen()}
+        onSwitchToHls={() => setTransport('hls')}
         onStageClick={() => {
           setTracksOpen(false);
           setShareOpen(false);
@@ -478,9 +531,9 @@ export default function App() {
         visible={hudVisible}
         participants={room.participants}
         telemetry={mode === 'screen' ? screen.telemetry : cinemaTelemetry}
-        localDriftMs={mode === 'cinema' ? cinema.localDriftMs : null}
+        localDriftMs={mode === 'cinema' ? displayDriftMs : null}
         localPingMs={room.pingMs}
-        localStatus={mode === 'cinema' ? cinema.localStatus : 'synced'}
+        localStatus={mode === 'cinema' ? displayStatus : 'synced'}
         serverPort={serverPort}
       />
 
@@ -513,11 +566,13 @@ export default function App() {
 
       <TransportBar
         mode={mode}
+        transport={effectiveTransport}
+        mpvAvailable={isTauriApp && mpvAvailable}
         isPlaying={room.roomState.isPlaying}
         canControl={canControl}
-        currentTime={cinema.currentTime}
-        duration={cinema.duration}
-        bufferedEnd={cinema.bufferedEnd}
+        currentTime={displayCurrentTime}
+        duration={displayDuration}
+        bufferedEnd={effectiveTransport === 'mpv' ? displayDuration : cinema.bufferedEnd}
         transcodeLabel={transcodeLabel}
         volume={volume}
         muted={muted}
@@ -539,6 +594,7 @@ export default function App() {
             />
           ) : undefined
         }
+        onTransportChange={setTransport}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
         onSkipRelative={handleSkipRelative}

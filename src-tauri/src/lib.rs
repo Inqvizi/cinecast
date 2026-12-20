@@ -2,6 +2,7 @@ pub mod commands;
 pub mod config;
 pub mod error;
 pub mod media;
+pub mod player;
 pub mod process;
 pub mod server;
 pub mod state;
@@ -92,6 +93,12 @@ pub fn run() {
             commands::get_tunnel_status,
             commands::start_tunnel,
             commands::stop_tunnel,
+            commands::get_mpv_status,
+            commands::mpv_open,
+            commands::mpv_sync,
+            commands::mpv_set_volume,
+            commands::mpv_set_tracks,
+            commands::mpv_stop,
         ])
         .setup(move |app| {
             let main_window = app.get_webview_window("main");

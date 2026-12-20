@@ -43,7 +43,12 @@
     "stopShareAction": "Stop Sharing",
     "dropOverlayTitle": "Drop media or subtitle file",
     "dropOverlayHint": "Video (.mkv, .mp4) loads into the room; .srt attaches locally as subtitles.",
-    "waitingForHost": "Waiting for host to start playback or screen share"
+    "waitingForHost": "Waiting for host to start playback or screen share",
+    "mpvBadge": "DIRECT · HTTP RANGE",
+    "mpvRunning": "Playing in native mpv window with zero transcoding.",
+    "mpvClosed": "mpv window is closed.",
+    "mpvReopen": "Reopen mpv",
+    "mpvSwitchHls": "Switch to Web HLS"
   },
   "transport": {
     "play": "Play",
@@ -59,7 +64,10 @@
     "controlsLocked": "Playback controlled by host",
     "skipBack": "Back 10s",
     "skipForward": "Forward 10s",
-    "transcoding": "Transcoding"
+    "transcoding": "Transcoding",
+    "hlsSeeking": "Seeking HLS stream...",
+    "transportMpv": "Direct mpv",
+    "transportHls": "Web HLS"
   },
   "tracks": {
     "audioColumn": "Audio",

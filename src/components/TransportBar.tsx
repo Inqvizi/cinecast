@@ -12,10 +12,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { RoomMode } from '../types/protocol';
+import type { CinemaTransport, RoomMode } from '../types/protocol';
 
 interface TransportBarProps {
   mode: RoomMode;
+  transport: CinemaTransport;
+  mpvAvailable: boolean;
   isPlaying: boolean;
   canControl: boolean;
   currentTime: number;
@@ -28,6 +30,7 @@ interface TransportBarProps {
   tracksOpen: boolean;
   visible: boolean;
   screenControls?: React.ReactNode;
+  onTransportChange?: (transport: CinemaTransport) => void;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onSkipRelative: (deltaSec: number) => void;
@@ -51,6 +54,8 @@ function formatTimecode(seconds: number): string {
 
 export function TransportBar({
   mode,
+  transport,
+  mpvAvailable,
   isPlaying,
   canControl,
   currentTime,
@@ -63,6 +68,7 @@ export function TransportBar({
   tracksOpen,
   visible,
   screenControls,
+  onTransportChange,
   onTogglePlay,
   onSeek,
   onSkipRelative,
@@ -249,8 +255,35 @@ export function TransportBar({
           )}
         </div>
 
-        {/* Right: Local Volume + Tracks + Fullscreen */}
+        {/* Right: Transport Switch + Local Volume + Tracks + Fullscreen */}
         <div className="flex items-center gap-2 shrink-0">
+          {mode === 'cinema' && mpvAvailable && onTransportChange && (
+            <div className="flex items-center p-0.5 rounded bg-bg border border-border">
+              <button
+                type="button"
+                onClick={() => onTransportChange('mpv')}
+                className={`font-metric px-1.5 py-0.5 text-[10px] rounded-sm cursor-pointer transition-colors ${
+                  transport === 'mpv'
+                    ? 'bg-elevated text-accent'
+                    : 'text-text-muted hover:text-text-primary'
+                }`}
+              >
+                {t('transport.transportMpv')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onTransportChange('hls')}
+                className={`font-metric px-1.5 py-0.5 text-[10px] rounded-sm cursor-pointer transition-colors ${
+                  transport === 'hls'
+                    ? 'bg-elevated text-text-primary'
+                    : 'text-text-muted hover:text-text-primary'
+                }`}
+              >
+                {t('transport.transportHls')}
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5">
             <button
               type="button"

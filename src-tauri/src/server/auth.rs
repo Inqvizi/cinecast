@@ -85,7 +85,10 @@ pub async fn is_authorized_request(
     }
 
     if let Some(k) = query_key {
-        if constant_time_eq(k.as_bytes(), state.config.room_key.as_bytes()) {
+        if !k.is_empty() && constant_time_eq(k.as_bytes(), state.config.host_token.as_bytes()) {
+            return Some(AuthRole::Host);
+        }
+        if !k.is_empty() && constant_time_eq(k.as_bytes(), state.config.room_key.as_bytes()) {
             return Some(AuthRole::Viewer);
         }
         if state.sessions.is_valid_viewer_token(k).await {
