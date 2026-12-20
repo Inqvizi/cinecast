@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AuthGate } from './components/AuthGate';
 import { CornerHud } from './components/CornerHud';
 import { DropOverlay } from './components/DropOverlay';
+import { GoToTimeModal } from './components/GoToTimeModal';
 import { JoinRoomModal } from './components/JoinRoomModal';
 import { PlayerStage } from './components/PlayerStage';
 import { ScreenShareControls } from './components/ScreenShareControls';
@@ -48,6 +49,7 @@ export default function App() {
   const [hostBootstrap, setHostBootstrap] = useState<HostBootstrap | null>(null);
   const [remoteBaseUrl, setRemoteBaseUrl] = useState<string | null>(null);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [goToOpen, setGoToOpen] = useState(false);
   const [installerAvailable, setInstallerAvailable] = useState(false);
 
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
@@ -370,10 +372,53 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
+  const resumedFileRef = useRef<string | null>(null);
+
+  // Persist last watched position per movie filename in localStorage (host only).
+  useEffect(() => {
+    if (!isHostEnv || mode !== 'cinema' || !cinema.mediaInfo) return;
+    if (cinema.currentTime < 5) return;
+    const key = `cinecast.resume.${cinema.mediaInfo.fileName}`;
+    try {
+      window.localStorage.setItem(key, String(Math.floor(cinema.currentTime)));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [isHostEnv, mode, cinema.mediaInfo, cinema.currentTime]);
+
+  // Auto-resume saved position once per newly loaded media revision (host only).
+  useEffect(() => {
+    if (!isHostEnv || mode !== 'cinema' || !cinema.mediaInfo) return;
+    const marker = `${cinema.mediaInfo.revision}:${cinema.mediaInfo.fileName}`;
+    if (resumedFileRef.current === marker) return;
+    resumedFileRef.current = marker;
+
+    const key = `cinecast.resume.${cinema.mediaInfo.fileName}`;
+    try {
+      const saved = Number(window.localStorage.getItem(key) ?? '0');
+      if (Number.isFinite(saved) && saved > 10 && saved < cinema.mediaInfo.duration - 10) {
+        room.sendControl('seek', saved);
+        const h = Math.floor(saved / 3600);
+        const m = Math.floor((saved % 3600) / 60);
+        const s = Math.floor(saved % 60);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const label = h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+        pushToast(t('goTo.resumed', { time: label }));
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [isHostEnv, mode, cinema.mediaInfo, room, pushToast, t]);
+
   useKeyboardShortcuts({
-    enabled: room.authenticated && !joinOpen,
+    enabled: room.authenticated && !joinOpen && !goToOpen,
     onPlayPause: handleTogglePlay,
     onSeekRelative: handleSkipRelative,
+    onGoToTime: () => {
+      if (canControl && mode === 'cinema' && cinema.mediaInfo) {
+        setGoToOpen(true);
+      }
+    },
     onVolumeDelta: (delta) => {
       setVolume((v) => {
         const next = Math.max(0, Math.min(1, Math.round((v + delta) * 100) / 100));
@@ -480,6 +525,20 @@ export default function App() {
         open={joinOpen}
         onClose={() => setJoinOpen(false)}
         onJoin={handleJoinRemote}
+      />
+
+      <GoToTimeModal
+        open={goToOpen}
+        duration={displayDuration}
+        onClose={() => setGoToOpen(false)}
+        onJump={(sec) => {
+          handleSeek(sec);
+          const h = Math.floor(sec / 3600);
+          const m = Math.floor((sec % 3600) / 60);
+          const s = Math.floor(sec % 60);
+          const pad = (n: number) => String(n).padStart(2, '0');
+          flashOsd(h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`);
+        }}
       />
 
       <TopBar
