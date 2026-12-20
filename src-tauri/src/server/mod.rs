@@ -5,6 +5,7 @@ pub mod ws;
 
 use axum::{
     extract::State,
+    http::HeaderMap,
     routing::{get, post},
     Json, Router,
 };
@@ -15,7 +16,10 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use crate::{config::BinaryAvailability, state::AppState};
+use crate::{
+    config::BinaryAvailability, error::AppError, server::auth::require_host_header,
+    state::AppState, tunnel::TunnelStatus,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +37,33 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
         port: state.port(),
         binaries: state.config.binaries.clone(),
     })
+}
+
+async fn tunnel_status_handler(State(state): State<AppState>) -> Json<TunnelStatus> {
+    Json(state.tunnel.status().await)
+}
+
+async fn tunnel_start_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<TunnelStatus>, AppError> {
+    require_host_header(&state.config, &headers)?;
+    let cf = state
+        .config
+        .binaries
+        .cloudflared
+        .as_deref()
+        .ok_or_else(|| AppError::BinaryMissing("cloudflared not found on PATH".into()))?;
+    let status = state.tunnel.start(cf, state.port(), &state.processes).await?;
+    Ok(Json(status))
+}
+
+async fn tunnel_stop_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<TunnelStatus>, AppError> {
+    require_host_header(&state.config, &headers)?;
+    Ok(Json(state.tunnel.stop(&state.processes).await))
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -53,6 +84,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/subtitles/embedded/{track}", get(media_routes::embedded_subtitle))
         .route("/api/subtitles/upload", post(media_routes::upload_subtitle))
         .route("/api/subtitles/external/{id}", get(media_routes::external_subtitle))
+        .route("/api/tunnel/status", get(tunnel_status_handler))
+        .route("/api/tunnel/start", post(tunnel_start_handler))
+        .route("/api/tunnel/stop", post(tunnel_stop_handler))
         .route("/ws", get(ws::ws_handler))
         .fallback_service(static_service)
         .layer(cors)

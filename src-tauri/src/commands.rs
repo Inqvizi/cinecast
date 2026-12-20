@@ -7,6 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{
     media::{MediaInfo, SubtitleTrackInfo},
     state::AppState,
+    tunnel::TunnelStatus,
 };
 
 #[derive(Debug, Serialize)]
@@ -90,6 +91,27 @@ pub async fn upload_local_subtitle(
         .unwrap_or_else(|| "Subtitle".to_string());
 
     state.media.add_external_subtitle(title, &raw, is_vtt).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_tunnel_status(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
+    Ok(state.tunnel.status().await)
+}
+
+#[tauri::command]
+pub async fn start_tunnel(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
+    let cf = state
+        .config
+        .binaries
+        .cloudflared
+        .as_deref()
+        .ok_or_else(|| "cloudflared not found on PATH".to_string())?;
+    state.tunnel.start(cf, state.port(), &state.processes).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn stop_tunnel(state: State<'_, AppState>) -> Result<TunnelStatus, String> {
+    Ok(state.tunnel.stop(&state.processes).await)
 }
 
 fn discover_lan_urls(port: u16, room_key: &str) -> Vec<String> {
