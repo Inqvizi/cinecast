@@ -1,24 +1,74 @@
-# CineCast
-
-**English** | [Українська](./README.uk.md)
-
-A hybrid **Tauri v2 desktop host + embedded Axum web server** watch party and high-FPS screen sharing app. Host movies locally like VLC or stream your screen at `1080p/1440p @ 60fps` with raw stereo audio while friends join from any browser via a link — keeping your voice chat in Discord.
+<div align="center">
+  <img src="src-tauri/icons/128x128.png" width="72" height="72" alt="CineCast Logo" />
+  <h1>CineCast</h1>
+  <p><strong>Local desktop watch party host &amp; high-FPS screen share — zero accounts, zero cloud storage, browser-ready.</strong></p>
+  <p>
+    <a href="https://github.com/Inqvizi/cinecast/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Inqvizi/cinecast?style=flat-square&color=E5943C" alt="Latest Release" />
+    </a>
+    <a href="https://github.com/Inqvizi/cinecast/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/Inqvizi/cinecast/ci.yml?style=flat-square&label=CI" alt="CI Status" />
+    </a>
+    <a href="./LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-informational?style=flat-square" alt="Windows" />
+    <img src="https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%20v2%20%7C%20React-222222?style=flat-square" alt="Tech Stack" />
+  </p>
+  <p>
+    <strong>English</strong> &nbsp;·&nbsp; <a href="./README.uk.md">Українська</a>
+  </p>
+</div>
 
 ---
 
-## Features
+**CineCast** is a free, open-source desktop host app (Tauri v2 + embedded Axum server) that lets you play local movies like VLC or share your screen at `1080p / 1440p @ 60fps` while friends watch directly in their browser (or in the desktop app) via a single link — keeping your voice chat in Discord.
 
-| Mode | Capabilities |
+## Why CineCast
+
+- **Local-First & Private:** **0 accounts, 0 ads, 0 telemetry.** Your movies never get uploaded to third-party servers — they stream straight from your PC over LAN or a temporary Cloudflare Quick Tunnel.
+- **Instant Jump to Any Hour:** Lazy HLS with FFmpeg input seeking (`-ss` before `-i`) lets you click `02:30:00` or press `Ctrl+G` and start rendering right from that second in ~1–2s.
+- **Multi-Codec Ready:** Lossless `-c:v copy` for H.264; automatic GPU/CPU H.264 transcoding (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`) for HEVC / AV1 / VP9; on-demand stereo AAC for all audio tracks (`DTS`, `AC-3`, `TrueHD`, `FLAC`, `Opus`).
+- **Signed Auto-Updates:** Built-in `tauri-plugin-updater` pulls signed releases directly from GitHub Releases — friends update in 1 click without re-downloading installers manually.
+- **Utilitarian Dark UI:** Charcoal console (`#0B0C0E` / `#14161A`), single warm amber accent (`#E5943C`), `tabular-nums` monospace telemetry, ≥95% video viewport, auto-hiding controls (`2.5s` idle), bilingual `EN / UA`.
+
+---
+
+## Screenshots
+
+| Cinema Mode (Audio & Subtitles Popover) | High-FPS Screen Share & Telemetry HUD |
+| :---: | :---: |
+| ![CineCast Cinema Mode](docs/screenshots/cinema-mode.png) | ![CineCast Screen Share Mode](docs/screenshots/screen-share.png) |
+
+<p align="center"><sub>UI preview renders illustrating CineCast's Cinema Mode and Screen Share Mode layouts.</sub></p>
+
+---
+
+## Download & Safety Notice
+
+Official Windows builds are distributed **only** from:
+- **[GitHub Releases](https://github.com/Inqvizi/cinecast/releases/latest)** (`CineCast_x.y.z_x64-setup.exe`)
+- Or directly from a friend's running CineCast host via the **Desktop App** button in the top bar (`/api/download/desktop`).
+
+> [!NOTE]
+> The Windows installer is built directly by GitHub Actions without a paid EV code-signing certificate. If Windows SmartScreen warns about an unknown publisher, click **More info → Run anyway**.
+
+---
+
+## Two Modes in One Room
+
+| Mode | How It Works |
 | --- | --- |
-| **Cinema Mode (Local File)** | Drag-and-drop `.mkv`/`.mp4` (or native file picker); `ffprobe` stream inspection (`GET /api/media/info`); dynamic HLS master playlist (`/hls/master.m3u8`) with lossless video remux (`-c:v copy`); on-demand per-track AAC stereo audio (`-c:a aac -ac 2 -b:a 192k`); embedded WebVTT subtitle extraction; external `.srt`/`.vtt` upload with local font size (`SM`/`MD`/`LG`) and `±0.5s` timing offset. |
-| **Screen Share Mode (High-FPS)** | `getDisplayMedia` at `1080p` or `1440p` @ `60fps` with raw audio (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`); WebRTC P2P Mesh signaled over WebSocket; unlocked `maxBitrate` (`8–12 Mbps`, `degradationPreference: 'maintain-framerate'`); configurable `contentHint` (`motion` / `detail`); Opus stereo SDP tuning; live `getStats()` telemetry HUD. |
+| **Cinema Mode** | Drag-and-drop `.mkv` / `.mp4` / `.mov` / `.webm` (or native file picker). `ffprobe` inspects streams in `<0.5s`. Lazy HLS starts `ffmpeg` only when needed, remuxes H.264 losslessly (`-c:v copy`) or auto-transcodes HEVC/AV1/VP9 via GPU (`h264_nvenc`). Embedded subtitles extract to `.vtt`; host can upload external `.srt`/`.vtt`. Supports `Ctrl+G` jump-to-time and `localStorage` auto-resume. |
+| **Screen Share Mode** | `getDisplayMedia` at `1080p` / `1440p @ 60fps` with raw audio (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`). WebRTC P2P Mesh signaled over WebSocket, H.264 codec preference, adjustable bitrate (`2–12 Mbps`), `contentHint` (`Motion` / `Detail`), Opus stereo SDP tuning, and live `getStats()` HUD. |
 
-### Core Engineering Highlights
-- **Authoritative Sync Engine:** Server stores `{ mode, isPlaying, mediaTime, serverTimestampMs, mediaRevision, hostOnlyControl }`. Clients run 3 quick NTP-style WebSocket `ping`/`pong` exchanges (picking the lowest-RTT sample, refreshed every 30s). Drift `<0.3s` stays synced (`1.0x`), `0.3–1.5s` applies soft sync (`0.95x`/`1.05x`), and `>1.5s` hard-seeks under an explicit `isRemoteUpdate` echo-loop guard.
-- **Per-Viewer Independence:** Switching audio tracks, subtitle tracks, font size, timing offset, or local volume never affects room sync — ideal for balancing movie/game audio against Discord voice chat.
-- **Access Control:** Viewers authenticate via URL token (`?key=<token>`) or a 4-digit room PIN. Host can toggle **Everyone** vs. **Host only** control enforced server-side.
-- **Cloudflare Quick Tunnel & Auto-Cleanup:** Built-in `cloudflared` tunnel manager with one-click **Copy Link**. All spawned `ffmpeg` and `cloudflared` processes are tracked with `kill_on_drop(true)` and explicitly terminated alongside temporary HLS directories on exit or media switch.
-- **Bilingual UI (EN / UA):** `i18next` with automatic browser/OS detection, `EN / UA` toggle persisted in `localStorage` (`cinecast.lang`), and CI-enforced 100% key parity.
+### Access Control & Per-Viewer Independence
+
+| Scope | Controls |
+| --- | --- |
+| **Host only (always)** | Switching `Cinema` ↔ `Screen Share`, opening media files, uploading `.srt`/`.vtt`, starting/stopping Cloudflare Tunnel, changing room policy. |
+| **Toggleable (`Host only` ↔ `Everyone`)** | `Play` / `Pause` / `Seek` (enforced server-side). |
+| **Always per-viewer (local)** | Volume & `Mute`, Fullscreen (`F`), top/bottom bar auto-hide (`2.5s`), audio track, subtitle track, subtitle size (`SM`/`MD`/`LG`) & offset (`±0.5s`), Telemetry `HUD` (`H`), language (`EN / UA`). |
 
 ---
 
@@ -26,69 +76,84 @@ A hybrid **Tauri v2 desktop host + embedded Axum web server** watch party and hi
 
 ```mermaid
 flowchart LR
-  subgraph Host["Host Machine (Tauri v2 Desktop)"]
+  subgraph Host["Host PC (Tauri v2 Desktop)"]
     UI["React + TS + Vite + Tailwind v4\n(WebView2 Host UI)"]
-    IPC["Tauri IPC Commands\n(dialog, drag-drop, tunnel, bootstrap)"]
     AX["Embedded Axum + Tokio Server\n(:38420 HTTP + /ws)"]
-    FF["FFmpeg / FFprobe\n(-c:v copy, on-demand AAC, VTT)"]
-    TMP["Session Temp Cache\n(<temp>/cinecast-<id>)"]
+    FF["FFmpeg / FFprobe\n(Lazy HLS, NVENC, VTT, Range 206)"]
     CF["cloudflared Quick Tunnel\n(trycloudflare.com)"]
+    UPD["GitHub Releases Updater\n(latest.json + minisign)"]
   end
 
-  subgraph Viewers["Friends (Any Modern Browser)"]
-    BUI["Same React Build\n(hls.js + WebRTC + i18n)"]
+  subgraph Viewers["Friends (Browser or Desktop App)"]
+    WEB["Browser Viewer\n(Same React Build + hls.js)"]
+    APP["Desktop Viewer\n(Join Room via Invite / PIN)"]
   end
 
-  UI <--> IPC
-  IPC <--> AX
+  UI <-->|"Tauri IPC"| AX
   AX --> FF
-  FF --> TMP
-  TMP --> AX
-  AX <-->|"HTTP / HLS / WS Sync & Signaling"| BUI
+  AX <-->|"HTTP / HLS / WS Sync"| WEB
+  AX <-->|"HTTP / HLS / WS Sync"| APP
   AX <--> CF
-  CF <-->|"HTTPS / WSS"| BUI
-  UI <-.->|"WebRTC P2P Mesh\n(60fps, 8-12 Mbps, Opus stereo)"| BUI
+  CF <-->|"HTTPS / WSS"| WEB
+  CF <-->|"HTTPS / WSS"| APP
+  UI <-.->|"WebRTC P2P Mesh\n(60fps, H.264, Opus stereo)"| WEB
+  UI <-.->|"WebRTC P2P Mesh"| APP
+  UI -.->|"Signed Auto-Update"| UPD
 ```
 
----
-
-## Prerequisites
-
-- **Node.js** `20+` (verified with `22.x`) and `npm`
-- **Rust** (`rustup`, stable toolchain with `clippy` and `rustfmt`)
-- **FFmpeg & FFprobe** on `PATH` (or via `CINECAST_FFMPEG` / `CINECAST_FFPROBE`)
-- **cloudflared** on `PATH` (optional, required for public Quick Tunnels; or `CINECAST_CLOUDFLARED`)
-- **Windows:** Visual Studio Build Tools (MSVC) and WebView2 Runtime
-
-Binary resolution order:
-1. Bundled sidecar / executable directory
-2. Explicit env override (`CINECAST_FFMPEG`, `CINECAST_FFPROBE`, `CINECAST_CLOUDFLARED`)
-3. System `PATH`
+### Sync Engine
+- Server holds authoritative state: `{ mode, isPlaying, mediaTime, serverTimestampMs, mediaRevision, hostOnlyControl }`.
+- Clients send 3 quick NTP-style WebSocket `ping`/`pong` exchanges (picking lowest RTT, refreshed every 30s).
+- Drift policy: `<0.3s` synced (`1.0x`), `0.3–1.5s` soft sync (`0.95x` / `1.05x`), `>1.5s` hard seek.
+- Synthetic `<video>` reload events never echo `seek: 0` back to the room.
+- Closing CineCast terminates all spawned child processes (`ffmpeg`, `cloudflared`) and deletes temporary HLS segment directories.
 
 ---
 
-## Quick Start
+## Keyboard Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Space` / `K` | Play / Pause (Cinema Mode) |
+| `←` / `→` | Seek `-5s` / `+5s` (`Shift`: `±30s`, `Ctrl`: `±60s`) |
+| `J` / `L` | Seek `-10s` / `+10s` |
+| `Ctrl+G` | Jump to exact timestamp (`1:45:00`, `MM:SS`, or seconds) |
+| `↑` / `↓` | Local volume `+5%` / `-5%` |
+| `M` | Mute / Unmute local audio |
+| `F` | Toggle fullscreen (local) |
+| `H` | Toggle Room Telemetry HUD |
+| Double-click video | Left: `-10s` · Center: Fullscreen · Right: `+10s` |
+
+---
+
+## Quick Start (Development)
+
+### Prerequisites
+- **Node.js** `20+` and `npm`
+- **Rust** (`rustup`, stable toolchain with `clippy` & `rustfmt`)
+- **FFmpeg & FFprobe** on `PATH` (or `CINECAST_FFMPEG` / `CINECAST_FFPROBE`)
+- **cloudflared** on `PATH` (optional, for public quick tunnels; or `CINECAST_CLOUDFLARED`)
+- **Windows:** Visual Studio Build Tools (MSVC) + WebView2 Runtime
 
 ```bash
-# Install frontend dependencies
+git clone https://github.com/Inqvizi/cinecast.git
+cd cinecast
 npm install
 
-# Run development desktop app (Vite + Tauri v2 + embedded Axum)
+# Run desktop app in dev mode
 npm run tauri dev
 
-# Build production desktop bundle
+# Build Windows NSIS installer
 npm run tauri build
 ```
 
-### Verification Commands (CI Gates)
+### Verification Gates (CI)
 
 ```bash
-# Frontend
-npm run check:i18n
-npm run typecheck
-npm run build
+npm run check:i18n   # en.json ↔ uk.json key parity
+npm run typecheck    # tsc --noEmit
+npm run build        # production Vite bundle
 
-# Rust backend
 cd src-tauri
 cargo fmt --check
 cargo check
@@ -98,47 +163,20 @@ cargo test
 
 ---
 
-## Usage Guide
-
-### Host Workflow
-1. Launch **CineCast**. The embedded Axum server starts automatically and generates a unique `?key=<token>` and 4-digit **PIN**.
-2. Open the **Share / Copy Link** popover in the top bar:
-   - Copy the **LAN URL** for local friends, or click **Start Tunnel** to create a temporary `https://*.trycloudflare.com` link.
-   - Choose **Everyone** or **Host only** playback control.
-3. **Cinema Mode:** Drag and drop an `.mkv` or `.mp4` file directly onto the window (or click **Select Media File**). Drop `.srt`/`.vtt` files at any time to attach external subtitles.
-4. **Screen Share Mode:** Switch to **Screen Share**, pick `1080p`/`1440p`, tune bitrate (`8–12 Mbps`) and content hint (`Motion` for video/games, `Detail` for text/code), then click **Share Screen**.
-
-### Viewer Workflow
-1. Open the host's invite link (`?key=<token>`) in a Chromium, Firefox, or Safari browser — or open the base URL and enter the 4-digit **PIN** with your display name.
-2. Adjust your local volume slider independently to balance the movie/stream with Discord voice chat.
-3. In **Cinema Mode**, click the **Subtitles** button to open the two-column **Audio | Subtitles** popover: switch audio languages, pick subtitles, upload an `.srt` file, adjust font size, or shift timing by `±0.5s`.
-4. Toggle **HUD** (`H`) to inspect live stream telemetry (`1080p · 60fps · 9.2 Mbps`), participant list, ping (`ms`), and sync drift.
-
----
-
-## Keyboard Shortcuts
-
-| Key | Action |
-| --- | --- |
-| `Space` | Play / Pause (Cinema Mode) |
-| `←` / `→` | Seek `-5s` / `+5s` |
-| `↑` / `↓` | Local volume `+5%` / `-5%` |
-| `M` | Mute / Unmute local audio |
-| `F` | Toggle fullscreen |
-| `H` | Toggle Room Telemetry HUD |
-
----
-
 ## Troubleshooting
 
-- **Friends on LAN cannot connect:** Allow `cinecast.exe` (or TCP port `38420`) through Windows Defender Firewall for Private networks.
-- **Black screen or no video in Cinema Mode:** Cinema Mode uses lossless video remux (`-c:v copy`). Browsers play **H.264 (AVC)** universally; **HEVC/H.265** requires hardware decoder support (Edge/Safari on supported GPUs).
-- **`ffmpeg not found` / `cloudflared not found`:** Verify `ffmpeg -version`, `ffprobe -version`, and `cloudflared --version` work in your terminal, or set `CINECAST_FFMPEG`, `CINECAST_FFPROBE`, and `CINECAST_CLOUDFLARED`.
-- **No audio in Screen Share:** Check "Also share tab/system audio" in the browser/WebView capture dialog. Note that the host's own preview is intentionally muted to prevent echo loops.
-- **Tunnel stays on "Starting...":** Ensure outbound HTTPS/QUIC traffic isn't blocked by a VPN or firewall and that `cloudflared` is up to date.
+- **LAN friends cannot connect:** Allow `cinecast.exe` (or TCP port `38420`) through Windows Defender Firewall on Private networks.
+- **`ffmpeg not found` / `cloudflared not found`:** Confirm they work in PowerShell (`ffmpeg -version`, `cloudflared --version`) or set `CINECAST_FFMPEG`, `CINECAST_FFPROBE`, `CINECAST_CLOUDFLARED`.
+- **Tunnel stays on `Starting...`:** Check that outbound HTTPS/QUIC isn't blocked by a VPN or firewall.
+- **No audio in Screen Share:** Check *"Also share system/tab audio"* in the capture picker. The host's own preview is intentionally muted to prevent echo.
+- **Experimental pure-Rust client:** An isolated `egui` + embedded `mpv --wid=<HWND>` prototype lives on the unmerged branch `exp/rust-desktop-libmpv` (`crates/cinecast-desktop/`).
 
 ---
 
-## Repository Structure
+## Contributing & Rules
 
-See [AGENTS.md](./AGENTS.md) for the full architecture contract, UI/UX design tokens, localization rules, and Git branching workflow (`main` / `develop` / feature branches).
+See [AGENTS.md](./AGENTS.md) for architecture invariants, UI/UX design tokens, localization rules, and Git branching workflow (`main` / `develop` / feature branches).
+
+## License
+
+Released under the **[MIT License](./LICENSE)** © 2026 Oleksandr Firko (Inqvizi).
