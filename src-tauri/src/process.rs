@@ -3,6 +3,17 @@ use std::{collections::HashMap, path::Path};
 use tokio::{process::Child, sync::Mutex};
 use tracing::{debug, warn};
 
+/// Suppresses flashing console windows when spawning CLI child processes
+/// (ffmpeg, ffprobe, cloudflared) from a Windows GUI subsystem executable.
+#[cfg(windows)]
+pub fn hide_console(cmd: &mut tokio::process::Command) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+pub fn hide_console(_cmd: &mut tokio::process::Command) {}
+
 /// Tracks all spawned child processes (ffmpeg, ffprobe, cloudflared) so they can
 /// be cleanly terminated on media switch or application shutdown.
 #[derive(Default)]

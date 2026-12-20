@@ -3,7 +3,7 @@ use std::{path::Path, process::Stdio};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use crate::error::AppError;
+use crate::{error::AppError, process::hide_console};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,7 +96,9 @@ pub async fn probe_media(
     file_path: &Path,
     revision: u64,
 ) -> Result<MediaInfo, AppError> {
-    let output = Command::new(ffprobe_path)
+    let mut cmd = Command::new(ffprobe_path);
+    hide_console(&mut cmd);
+    let output = cmd
         .args(["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"])
         .arg(file_path)
         .stdout(Stdio::piped())
