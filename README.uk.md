@@ -13,7 +13,7 @@
 | --- | --- |
 | **Інсталятор** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 | **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
-| **Експериментальний Rust-клієнт** | Прототип на чистому Rust (`egui` + вбудований `mpv --wid`) у [`crates/cinecast-desktop/`](./crates/cinecast-desktop) |
+| **Експериментальний Rust-клієнт** | [cinecast-desktop-exp-x64.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/cinecast-desktop-exp-x64.exe) (`egui` + вбудований `mpv --wid`, потрібен `mpv.exe`) |
 
 Не впевнений, що качати друзям? Встановлювати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері або поставити десктоп-апку для автооновлень в 1 клік і зручного повного екрана.
 
