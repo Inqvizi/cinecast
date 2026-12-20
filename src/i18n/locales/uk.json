@@ -19,7 +19,19 @@
     "serverOffline": "З'єднання",
     "hostOnly": "Лише хост",
     "everyoneControl": "Усі",
-    "openFile": "Відкрити файл"
+    "openFile": "Відкрити файл",
+    "joinRoom": "Приєднатися",
+    "leaveRoom": "Вийти з кімнати"
+  },
+  "join": {
+    "title": "Приєднатися до кімнати",
+    "subtitle": "Вставте посилання-запрошення друга (LAN або Cloudflare Tunnel), щоб дивитися прямо в десктоп-додатку.",
+    "urlLabel": "Посилання-запрошення або URL",
+    "urlPlaceholder": "https://example.trycloudflare.com/?key=...",
+    "pinOptional": "PIN (якщо без ключа)",
+    "cancel": "Скасувати",
+    "invalidUrl": "Введіть коректний http:// або https:// URL",
+    "keyOrPinRequired": "Вставте посилання з ?key= або введіть 4-значний PIN"
   },
   "stage": {
     "idleCinemaTitle": "Перетягніть відеофайл для режиму Кіно",
@@ -44,7 +56,10 @@
     "fullscreen": "На весь екран",
     "exitFullscreen": "Вийти з повного екрана",
     "live": "НАЖИВО",
-    "controlsLocked": "Керування лише у хоста"
+    "controlsLocked": "Керування лише у хоста",
+    "skipBack": "Назад 10с",
+    "skipForward": "Вперед 10с",
+    "transcoding": "Транскод"
   },
   "tracks": {
     "audioColumn": "Аудіо",

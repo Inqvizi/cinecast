@@ -34,11 +34,17 @@ const DEFAULT_ROOM_STATE: RoomState = {
 
 interface UseRoomSocketOptions {
   serverPort: number;
+  remoteBaseUrl?: string | null;
   credentials: AuthCredentials | null;
   onAuthError?: () => void;
 }
 
-export function useRoomSocket({ serverPort, credentials, onAuthError }: UseRoomSocketOptions) {
+export function useRoomSocket({
+  serverPort,
+  remoteBaseUrl,
+  credentials,
+  onAuthError,
+}: UseRoomSocketOptions) {
   const [connected, setConnected] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [peerId, setPeerId] = useState<string | null>(null);
@@ -84,7 +90,7 @@ export function useRoomSocket({ serverPort, credentials, onAuthError }: UseRoomS
 
     const connect = () => {
       if (disposed) return;
-      const ws = new WebSocket(getWsUrl(serverPort));
+      const ws = new WebSocket(getWsUrl(serverPort, remoteBaseUrl));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -176,7 +182,7 @@ export function useRoomSocket({ serverPort, credentials, onAuthError }: UseRoomS
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [serverPort, credentials, runPingBurst]);
+  }, [serverPort, remoteBaseUrl, credentials, runPingBurst]);
 
   const sendControl = useCallback(
     (action: PlaybackAction, mediaTime?: number) => {

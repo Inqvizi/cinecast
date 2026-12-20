@@ -19,7 +19,19 @@
     "serverOffline": "Connecting",
     "hostOnly": "Host only",
     "everyoneControl": "Everyone",
-    "openFile": "Open file"
+    "openFile": "Open file",
+    "joinRoom": "Join Room",
+    "leaveRoom": "Leave Room"
+  },
+  "join": {
+    "title": "Join a Remote Room",
+    "subtitle": "Paste a friend's invite link (LAN or Cloudflare Tunnel) to watch directly in the desktop app.",
+    "urlLabel": "Invite link or URL",
+    "urlPlaceholder": "https://example.trycloudflare.com/?key=...",
+    "pinOptional": "PIN (if no key)",
+    "cancel": "Cancel",
+    "invalidUrl": "Enter a valid http:// or https:// URL",
+    "keyOrPinRequired": "Paste a link with ?key= or enter a 4-digit PIN"
   },
   "stage": {
     "idleCinemaTitle": "Drop a video file to start Cinema Mode",
@@ -44,7 +56,10 @@
     "fullscreen": "Toggle fullscreen",
     "exitFullscreen": "Exit fullscreen",
     "live": "LIVE",
-    "controlsLocked": "Playback controlled by host"
+    "controlsLocked": "Playback controlled by host",
+    "skipBack": "Back 10s",
+    "skipForward": "Forward 10s",
+    "transcoding": "Transcoding"
   },
   "tracks": {
     "audioColumn": "Audio",

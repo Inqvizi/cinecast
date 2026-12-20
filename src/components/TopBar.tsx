@@ -1,4 +1,4 @@
-import { Activity, Film, FolderOpen, Link2, MonitorUp } from 'lucide-react';
+import { Activity, Film, FolderOpen, Link2, LogIn, LogOut, MonitorUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getCurrentLanguage, setLanguage } from '../i18n';
 import type { RoomMode } from '../types/protocol';
@@ -16,8 +16,11 @@ interface TopBarProps {
   tunnelActive: boolean;
   hudVisible: boolean;
   shareOpen: boolean;
+  isRemoteViewer: boolean;
   onToggleHud: () => void;
   onToggleShare: () => void;
+  onJoinRoom?: () => void;
+  onLeaveRoom?: () => void;
   onOpenFile?: () => void;
   visible: boolean;
 }
@@ -33,8 +36,11 @@ export function TopBar({
   tunnelActive,
   hudVisible,
   shareOpen,
+  isRemoteViewer,
   onToggleHud,
   onToggleShare,
+  onJoinRoom,
+  onLeaveRoom,
   onOpenFile,
   visible,
 }: TopBarProps) {
@@ -125,9 +131,31 @@ export function TopBar({
         )}
       </div>
 
-      {/* Right: Share/PIN, HUD, Language */}
+      {/* Right: Join/Leave, Share/PIN, HUD, Language */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {isHost && (
+        {isRemoteViewer && onLeaveRoom && (
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            className="flex items-center gap-1.5 px-2 py-1 text-xs rounded border border-status-error/40 text-status-error hover:bg-status-error/10 transition-colors cursor-pointer"
+          >
+            <LogOut size={13} strokeWidth={1.75} />
+            <span className="hidden sm:inline">{t('topbar.leaveRoom')}</span>
+          </button>
+        )}
+
+        {isHost && !isRemoteViewer && onJoinRoom && (
+          <button
+            type="button"
+            onClick={onJoinRoom}
+            className="flex items-center gap-1.5 px-2 py-1 text-xs rounded border border-border text-text-secondary hover:text-text-primary hover:border-border-active transition-colors cursor-pointer"
+          >
+            <LogIn size={13} strokeWidth={1.75} />
+            <span className="hidden sm:inline">{t('topbar.joinRoom')}</span>
+          </button>
+        )}
+
+        {isHost && !isRemoteViewer && (
           <button
             type="button"
             onClick={onToggleShare}

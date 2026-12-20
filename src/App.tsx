@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AuthGate } from './components/AuthGate';
 import { CornerHud } from './components/CornerHud';
 import { DropOverlay } from './components/DropOverlay';
+import { JoinRoomModal } from './components/JoinRoomModal';
 import { PlayerStage } from './components/PlayerStage';
 import { ScreenShareControls } from './components/ScreenShareControls';
 import { SharePopover } from './components/SharePopover';
@@ -30,16 +31,18 @@ interface HostBootstrap {
 
 export default function App() {
   const { t } = useTranslation();
-  const isHostEnv = isTauriHost();
+  const isTauriApp = isTauriHost();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const toastIdRef = useRef(0);
+  const osdTimerRef = useRef<number | null>(null);
 
   const [serverPort, setServerPort] = useState(38420);
-  const [roomPin, setRoomPin] = useState<string | null>(null);
-  const [roomKey, setRoomKey] = useState<string | null>(null);
-  const [lanUrls, setLanUrls] = useState<string[]>([]);
+  const [hostBootstrap, setHostBootstrap] = useState<HostBootstrap | null>(null);
+  const [remoteBaseUrl, setRemoteBaseUrl] = useState<string | null>(null);
+  const [joinOpen, setJoinOpen] = useState(false);
+
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
-    if (isHostEnv) return null;
+    if (isTauriApp) return null;
     const key = new URLSearchParams(window.location.search).get('key');
     return key ? { key, displayName: t('auth.namePlaceholder') } : null;
   });
@@ -54,28 +57,42 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [tunnelStatus, setTunnelStatus] = useState<TunnelStatus>({ state: 'stopped' });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [osdText, setOsdText] = useState<string | null>(null);
+
+  const isRemoteViewer = remoteBaseUrl !== null;
+  const isHostEnv = isTauriApp && !isRemoteViewer;
 
   const pushToast = useCallback((message: string) => {
     const id = ++toastIdRef.current;
     setToasts((prev) => [...prev.slice(-2), { id, message }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 2400);
+    }, 2600);
+  }, []);
+
+  const flashOsd = useCallback((text: string) => {
+    setOsdText(text);
+    if (osdTimerRef.current !== null) {
+      window.clearTimeout(osdTimerRef.current);
+    }
+    osdTimerRef.current = window.setTimeout(() => {
+      setOsdText(null);
+    }, 700);
   }, []);
 
   // Host bootstrap over Tauri IPC.
   useEffect(() => {
-    if (!isHostEnv) return;
+    if (!isTauriApp) return;
     let active = true;
 
     void invoke<HostBootstrap>('get_host_bootstrap')
       .then((info) => {
         if (!active) return;
+        setHostBootstrap(info);
         setServerPort(info.serverPort);
-        setRoomPin(info.roomPin);
-        setRoomKey(info.roomKey);
-        setLanUrls(info.lanUrls);
-        setCredentials({ hostToken: info.hostToken, displayName: t('app.roleHost') });
+        if (!remoteBaseUrl) {
+          setCredentials({ hostToken: info.hostToken, displayName: t('app.roleHost') });
+        }
       })
       .catch(() => {
         pushToast(t('errors.serverUnreachable'));
@@ -84,7 +101,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isHostEnv, pushToast, t]);
+  }, [isTauriApp, remoteBaseUrl, pushToast, t]);
 
   // Poll Cloudflare tunnel status on host while starting/active.
   useEffect(() => {
@@ -100,17 +117,19 @@ export default function App() {
 
   const room = useRoomSocket({
     serverPort,
+    remoteBaseUrl,
     credentials,
     onAuthError: () => setAuthError(t('auth.invalidPin')),
   });
 
-  const isHost = room.role === 'host' || isHostEnv;
+  const isHost = !isRemoteViewer && (room.role === 'host' || isHostEnv);
   const canControl = isHost || !room.roomState.hostOnlyControl;
   const mode: RoomMode = room.roomState.mode;
 
   const cinema = useCinemaPlayer({
     videoRef,
     serverPort,
+    remoteBaseUrl,
     roomState: room.roomState,
     clock: room.clock,
     active: room.authenticated && mode === 'cinema',
@@ -118,11 +137,12 @@ export default function App() {
       if (canControl) room.sendControl(action, mediaTime);
     },
     onTelemetry: (driftMs, status) => room.sendTelemetry(driftMs, status),
+    onError: (msg) => pushToast(msg),
   });
 
   const screen = useScreenShare({
     authenticated: room.authenticated,
-    role: room.role,
+    role: isRemoteViewer ? 'viewer' : room.role,
     peerId: room.peerId,
     roomState: room.roomState,
     sendSignal: room.sendSignal,
@@ -133,11 +153,12 @@ export default function App() {
   const activePlayback =
     (mode === 'cinema' && room.roomState.isPlaying) ||
     (mode === 'screen' && screen.activeStream !== null);
-  const controlsVisible = useIdleControls(activePlayback, tracksOpen || shareOpen);
+  const controlsVisible = useIdleControls(activePlayback, tracksOpen || shareOpen || joinOpen);
 
-  // Load media file or subtitle on host.
+  // Load media file or subtitle on local host.
   const handleLoadMediaPath = useCallback(
     async (filePath: string) => {
+      if (!isHostEnv) return;
       const lower = filePath.toLowerCase();
       if (lower.endsWith('.srt') || lower.endsWith('.vtt')) {
         try {
@@ -150,7 +171,12 @@ export default function App() {
         return;
       }
 
-      if (lower.endsWith('.mkv') || lower.endsWith('.mp4') || lower.endsWith('.mov') || lower.endsWith('.webm')) {
+      if (
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.mp4') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.webm')
+      ) {
         try {
           await invoke('load_media_path', { path: filePath });
           await cinema.refreshMediaInfo();
@@ -162,7 +188,7 @@ export default function App() {
 
       pushToast(t('errors.unsupportedFile'));
     },
-    [cinema, pushToast, t]
+    [isHostEnv, cinema, pushToast, t]
   );
 
   const handleOpenFile = useCallback(async () => {
@@ -195,7 +221,7 @@ export default function App() {
       const form = new FormData();
       form.append('file', file);
       try {
-        const res = await fetch(`${getApiBaseUrl(serverPort)}/api/subtitles/upload`, {
+        const res = await fetch(`${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/subtitles/upload`, {
           method: 'POST',
           body: form,
         });
@@ -208,10 +234,10 @@ export default function App() {
         pushToast(t('errors.serverUnreachable'));
       }
     },
-    [serverPort, cinema, pushToast, t]
+    [serverPort, remoteBaseUrl, cinema, pushToast, t]
   );
 
-  // Browser HTML5 drag-and-drop for external .srt/.vtt subtitles.
+  // Browser / desktop HTML5 drag-and-drop for external .srt/.vtt subtitles.
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     if (!dragActive) setDragActive(true);
@@ -236,15 +262,33 @@ export default function App() {
 
   const handleTogglePlay = useCallback(() => {
     if (!canControl || mode !== 'cinema') return;
-    room.sendControl(room.roomState.isPlaying ? 'pause' : 'play', cinema.currentTime);
-  }, [canControl, mode, room, cinema.currentTime]);
+    const nextPlaying = !room.roomState.isPlaying;
+    room.sendControl(nextPlaying ? 'play' : 'pause', cinema.currentTime);
+    flashOsd(nextPlaying ? t('transport.play') : t('transport.pause'));
+  }, [canControl, mode, room, cinema.currentTime, flashOsd, t]);
 
   const handleSeek = useCallback(
     (time: number) => {
       if (!canControl || mode !== 'cinema') return;
-      room.sendControl('seek', Math.max(0, time));
+      const clamped = Math.max(0, cinema.duration > 0 ? Math.min(cinema.duration, time) : time);
+      room.sendControl('seek', clamped);
     },
-    [canControl, mode, room]
+    [canControl, mode, room, cinema.duration]
+  );
+
+  const handleSkipRelative = useCallback(
+    (deltaSec: number) => {
+      if (!canControl || mode !== 'cinema') return;
+      const target = Math.max(
+        0,
+        cinema.duration > 0
+          ? Math.min(cinema.duration, cinema.currentTime + deltaSec)
+          : cinema.currentTime + deltaSec
+      );
+      room.sendControl('seek', target);
+      flashOsd(`${deltaSec > 0 ? '+' : ''}${deltaSec}s`);
+    },
+    [canControl, mode, room, cinema.currentTime, cinema.duration, flashOsd]
   );
 
   const handleToggleFullscreen = useCallback(() => {
@@ -262,14 +306,23 @@ export default function App() {
   }, []);
 
   useKeyboardShortcuts({
-    enabled: room.authenticated,
+    enabled: room.authenticated && !joinOpen,
     onPlayPause: handleTogglePlay,
-    onSeekRelative: (delta) => handleSeek(cinema.currentTime + delta),
+    onSeekRelative: handleSkipRelative,
     onVolumeDelta: (delta) => {
-      setVolume((v) => Math.max(0, Math.min(1, Math.round((v + delta) * 100) / 100)));
+      setVolume((v) => {
+        const next = Math.max(0, Math.min(1, Math.round((v + delta) * 100) / 100));
+        flashOsd(`${Math.round(next * 100)}%`);
+        return next;
+      });
       if (delta > 0 && muted) setMuted(false);
     },
-    onToggleMute: () => setMuted((m) => !m),
+    onToggleMute: () => {
+      setMuted((m) => {
+        flashOsd(!m ? t('transport.mute') : t('transport.unmute'));
+        return !m;
+      });
+    },
     onToggleFullscreen: handleToggleFullscreen,
     onToggleHud: () => setHudVisible((v) => !v),
   });
@@ -296,8 +349,31 @@ export default function App() {
     }
   }, [isHostEnv]);
 
+  const handleJoinRemote = useCallback(
+    (params: { baseUrl: string; key?: string; pin?: string; displayName: string }) => {
+      setJoinOpen(false);
+      setShareOpen(false);
+      setTracksOpen(false);
+      setAuthError(null);
+      setRemoteBaseUrl(params.baseUrl);
+      setCredentials({ key: params.key, pin: params.pin, displayName: params.displayName });
+    },
+    []
+  );
+
+  const handleLeaveRemote = useCallback(() => {
+    setRemoteBaseUrl(null);
+    setAuthError(null);
+    setTracksOpen(false);
+    if (hostBootstrap) {
+      setCredentials({ hostToken: hostBootstrap.hostToken, displayName: t('app.roleHost') });
+    } else {
+      setCredentials(null);
+    }
+  }, [hostBootstrap, t]);
+
   const subtitleUrl = cinema.activeSubtitle
-    ? `${getApiBaseUrl(serverPort)}${cinema.activeSubtitle.url}`
+    ? `${getApiBaseUrl(serverPort, remoteBaseUrl)}${cinema.activeSubtitle.url}`
     : null;
 
   const cinemaTelemetry =
@@ -311,6 +387,11 @@ export default function App() {
         }
       : null;
 
+  const transcodeLabel =
+    mode === 'cinema' && cinema.mediaInfo?.video.transcoding
+      ? `${cinema.mediaInfo.video.codec.toUpperCase()} -> ${cinema.mediaInfo.video.videoEncoder}`
+      : null;
+
   return (
     <div
       className="relative h-screen w-screen bg-bg text-text-primary overflow-hidden"
@@ -318,7 +399,7 @@ export default function App() {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {!isHostEnv && !room.authenticated && (
+      {!isHostEnv && !room.authenticated && !joinOpen && (
         <AuthGate
           error={authError}
           onSubmit={(pin, displayName) => {
@@ -327,6 +408,12 @@ export default function App() {
           }}
         />
       )}
+
+      <JoinRoomModal
+        open={joinOpen}
+        onClose={() => setJoinOpen(false)}
+        onJoin={handleJoinRemote}
+      />
 
       <TopBar
         mode={mode}
@@ -338,15 +425,18 @@ export default function App() {
         isHost={isHost}
         canControl={canControl}
         mediaTitle={room.roomState.mediaTitle}
-        roomPin={isHost ? roomPin : null}
+        roomPin={isHostEnv ? (hostBootstrap?.roomPin ?? null) : null}
         tunnelActive={tunnelStatus.state === 'active'}
         hudVisible={hudVisible}
         shareOpen={shareOpen}
+        isRemoteViewer={isRemoteViewer}
         onToggleHud={() => setHudVisible((v) => !v)}
         onToggleShare={() => {
           setTracksOpen(false);
           setShareOpen((v) => !v);
         }}
+        onJoinRoom={isTauriApp && !isRemoteViewer ? () => setJoinOpen(true) : undefined}
+        onLeaveRoom={isRemoteViewer ? handleLeaveRemote : undefined}
         onOpenFile={isHostEnv ? () => void handleOpenFile() : undefined}
         visible={controlsVisible}
       />
@@ -360,13 +450,24 @@ export default function App() {
         subtitleUrl={subtitleUrl}
         volume={volume}
         muted={muted}
+        osdText={osdText}
         videoRef={videoRef}
         onOpenFile={isHostEnv ? () => void handleOpenFile() : undefined}
         onStartShare={isHost ? () => void screen.startSharing() : undefined}
+        onJoinRoom={isTauriApp && !isRemoteViewer ? () => setJoinOpen(true) : undefined}
         onStageClick={() => {
           setTracksOpen(false);
           setShareOpen(false);
           if (mode === 'cinema' && cinema.mediaInfo) handleTogglePlay();
+        }}
+        onDoubleClickZone={(zone) => {
+          if (zone === 'left') {
+            handleSkipRelative(-10);
+          } else if (zone === 'right') {
+            handleSkipRelative(10);
+          } else {
+            handleToggleFullscreen();
+          }
         }}
       />
 
@@ -381,10 +482,10 @@ export default function App() {
       />
 
       <SharePopover
-        open={shareOpen && isHost}
-        roomPin={roomPin}
-        roomKey={roomKey}
-        lanUrls={lanUrls}
+        open={shareOpen && isHostEnv}
+        roomPin={hostBootstrap?.roomPin ?? null}
+        roomKey={hostBootstrap?.roomKey ?? null}
+        lanUrls={hostBootstrap?.lanUrls ?? []}
         tunnelStatus={tunnelStatus}
         hostOnlyControl={room.roomState.hostOnlyControl}
         onStartTunnel={() => void handleStartTunnel()}
@@ -413,6 +514,8 @@ export default function App() {
         canControl={canControl}
         currentTime={cinema.currentTime}
         duration={cinema.duration}
+        bufferedEnd={cinema.bufferedEnd}
+        transcodeLabel={transcodeLabel}
         volume={volume}
         muted={muted}
         isFullscreen={isFullscreen}
@@ -435,6 +538,7 @@ export default function App() {
         }
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
+        onSkipRelative={handleSkipRelative}
         onVolumeChange={(v) => {
           setVolume(v);
           if (v > 0 && muted) setMuted(false);

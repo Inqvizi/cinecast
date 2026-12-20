@@ -37,6 +37,8 @@ export interface VideoStreamInfo {
   width: number;
   height: number;
   fps: number;
+  transcoding: boolean;
+  videoEncoder: string;
 }
 
 export interface AudioTrackInfo {
