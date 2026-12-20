@@ -50,7 +50,7 @@ impl Default for RoomState {
             media_time: 0.0,
             server_timestamp_ms: now_ms(),
             media_revision: 0,
-            host_only_control: false,
+            host_only_control: true,
             media_title: None,
             screen_share_active: false,
             screen_host_peer_id: None,
@@ -243,11 +243,12 @@ impl RoomHub {
     }
 
     pub async fn set_mode(&self, role: AuthRole, mode: RoomMode) -> Result<RoomState, AppError> {
+        if role != AuthRole::Host {
+            return Err(AppError::Forbidden("only host can switch room mode".into()));
+        }
+
         let updated = {
             let mut guard = self.inner.write().await;
-            if guard.state.host_only_control && role != AuthRole::Host {
-                return Err(AppError::Forbidden("mode controlled by host".into()));
-            }
             let now = now_ms();
             if guard.state.mode != mode {
                 guard.state.mode = mode;

@@ -10,7 +10,6 @@ interface TopBarProps {
   onModeChange: (mode: RoomMode) => void;
   serverOnline: boolean;
   isHost: boolean;
-  canControl: boolean;
   mediaTitle: string | null;
   roomPin: string | null;
   tunnelActive: boolean;
@@ -30,7 +29,6 @@ export function TopBar({
   onModeChange,
   serverOnline,
   isHost,
-  canControl,
   mediaTitle,
   roomPin,
   tunnelActive,
@@ -84,10 +82,10 @@ export function TopBar({
           <button
             type="button"
             role="tab"
-            disabled={!canControl}
+            disabled={!isHost}
             aria-selected={mode === 'cinema'}
             onClick={() => onModeChange('cinema')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-sm transition-colors cursor-pointer disabled:cursor-not-allowed ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-sm transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
               mode === 'cinema'
                 ? 'bg-elevated text-text-primary'
                 : 'text-text-secondary hover:text-text-primary'
@@ -99,10 +97,10 @@ export function TopBar({
           <button
             type="button"
             role="tab"
-            disabled={!canControl}
+            disabled={!isHost}
             aria-selected={mode === 'screen'}
             onClick={() => onModeChange('screen')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-sm transition-colors cursor-pointer disabled:cursor-not-allowed ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-sm transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
               mode === 'screen'
                 ? 'bg-elevated text-text-primary'
                 : 'text-text-secondary hover:text-text-primary'
