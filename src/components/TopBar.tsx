@@ -1,4 +1,4 @@
-import { Activity, Film, FolderOpen, Link2, LogIn, LogOut, MonitorUp } from 'lucide-react';
+import { Activity, Download, Film, FolderOpen, Link2, LogIn, LogOut, MonitorUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getCurrentLanguage, setLanguage } from '../i18n';
 import type { RoomMode } from '../types/protocol';
@@ -16,6 +16,7 @@ interface TopBarProps {
   hudVisible: boolean;
   shareOpen: boolean;
   isRemoteViewer: boolean;
+  downloadAppUrl?: string | null;
   onToggleHud: () => void;
   onToggleShare: () => void;
   onJoinRoom?: () => void;
@@ -35,6 +36,7 @@ export function TopBar({
   hudVisible,
   shareOpen,
   isRemoteViewer,
+  downloadAppUrl,
   onToggleHud,
   onToggleShare,
   onJoinRoom,
@@ -129,8 +131,19 @@ export function TopBar({
         )}
       </div>
 
-      {/* Right: Join/Leave, Share/PIN, HUD, Language */}
+      {/* Right: Download, Join/Leave, Share/PIN, HUD, Language */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {!isHost && downloadAppUrl && (
+          <a
+            href={downloadAppUrl}
+            download="CineCast-Setup.exe"
+            className="flex items-center gap-1.5 px-2 py-1 text-xs rounded border border-border text-text-secondary hover:text-text-primary hover:border-border-active transition-colors"
+          >
+            <Download size={13} strokeWidth={1.75} />
+            <span className="hidden sm:inline">{t('topbar.downloadApp')}</span>
+          </a>
+        )}
+
         {isRemoteViewer && onLeaveRoom && (
           <button
             type="button"

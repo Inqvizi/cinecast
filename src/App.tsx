@@ -34,6 +34,7 @@ interface HealthResponse {
   binaries?: {
     mpv?: string | null;
   };
+  desktopInstallerAvailable?: boolean;
 }
 
 export default function App() {
@@ -48,6 +49,7 @@ export default function App() {
   const [remoteBaseUrl, setRemoteBaseUrl] = useState<string | null>(null);
   const [joinOpen, setJoinOpen] = useState(false);
   const [mpvAvailable, setMpvAvailable] = useState(false);
+  const [installerAvailable, setInstallerAvailable] = useState(false);
   const [transport, setTransport] = useState<CinemaTransport>('hls');
 
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
@@ -120,6 +122,23 @@ export default function App() {
       active = false;
     };
   }, [isTauriApp, remoteBaseUrl, pushToast, t]);
+
+  // Browser viewers check whether the host has a built Windows desktop installer to download.
+  useEffect(() => {
+    if (isTauriApp) return;
+    let active = true;
+    void fetch(`${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/health`)
+      .then((r) => (r.ok ? (r.json() as Promise<HealthResponse>) : null))
+      .then((health) => {
+        if (active && health) {
+          setInstallerAvailable(Boolean(health.desktopInstallerAvailable));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isTauriApp, serverPort, remoteBaseUrl]);
 
   // Poll Cloudflare tunnel status on host while starting/active.
   useEffect(() => {
@@ -481,6 +500,11 @@ export default function App() {
         hudVisible={hudVisible}
         shareOpen={shareOpen}
         isRemoteViewer={isRemoteViewer}
+        downloadAppUrl={
+          !isTauriApp && installerAvailable
+            ? `${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/download/desktop`
+            : null
+        }
         onToggleHud={() => setHudVisible((v) => !v)}
         onToggleShare={() => {
           setTracksOpen(false);

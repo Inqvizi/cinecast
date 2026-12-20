@@ -93,6 +93,54 @@ pub fn resolve_binary(name: &str, env_var: &str) -> Option<PathBuf> {
     None
 }
 
+/// Resolves a built Windows desktop installer so browser viewers can download it directly
+/// from the host's CineCast server (`GET /api/download/desktop`).
+pub fn resolve_desktop_installer() -> Option<PathBuf> {
+    if let Ok(override_path) = std::env::var("CINECAST_INSTALLER") {
+        let candidate = PathBuf::from(override_path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    for rel in ["release/CineCast-Setup.exe", "../release/CineCast-Setup.exe"] {
+        let candidate = PathBuf::from(rel);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    for dir in ["src-tauri/target/release/bundle/nsis", "target/release/bundle/nsis"] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut exes: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                })
+                .collect();
+            exes.sort();
+            if let Some(first) = exes.into_iter().next() {
+                return Some(first);
+            }
+        }
+    }
+
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(dir) = current_exe.parent() {
+            let candidate = dir.join("CineCast-Setup.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
