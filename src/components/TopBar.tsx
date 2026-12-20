@@ -17,6 +17,9 @@ interface TopBarProps {
   shareOpen: boolean;
   isRemoteViewer: boolean;
   downloadAppUrl?: string | null;
+  updateVersion?: string | null;
+  updateInstalling?: boolean;
+  onInstallUpdate?: () => void;
   onToggleHud: () => void;
   onToggleShare: () => void;
   onJoinRoom?: () => void;
@@ -37,6 +40,9 @@ export function TopBar({
   shareOpen,
   isRemoteViewer,
   downloadAppUrl,
+  updateVersion,
+  updateInstalling,
+  onInstallUpdate,
   onToggleHud,
   onToggleShare,
   onJoinRoom,
@@ -131,8 +137,24 @@ export function TopBar({
         )}
       </div>
 
-      {/* Right: Download, Join/Leave, Share/PIN, HUD, Language */}
+      {/* Right: Update, Download, Join/Leave, Share/PIN, HUD, Language */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {updateVersion && onInstallUpdate && (
+          <button
+            type="button"
+            disabled={updateInstalling}
+            onClick={onInstallUpdate}
+            className="flex items-center gap-1.5 px-2 py-1 text-xs rounded border border-accent text-accent bg-elevated hover:bg-accent hover:text-[#0B0C0E] transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <Download size={13} strokeWidth={1.75} />
+            <span>
+              {updateInstalling
+                ? t('updater.installing')
+                : t('updater.available', { version: updateVersion })}
+            </span>
+          </button>
+        )}
+
         {!isHost && downloadAppUrl && (
           <a
             href={downloadAppUrl}

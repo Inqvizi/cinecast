@@ -14,6 +14,7 @@ import { ToastStack, type ToastItem } from './components/ToastStack';
 import { TopBar } from './components/TopBar';
 import { TrackPopover } from './components/TrackPopover';
 import { TransportBar } from './components/TransportBar';
+import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useCinemaPlayer } from './hooks/useCinemaPlayer';
 import { useIdleControls } from './hooks/useIdleControls';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -160,6 +161,7 @@ export default function App() {
   const isHost = !isRemoteViewer && (room.role === 'host' || isHostEnv);
   const canControl = isHost || !room.roomState.hostOnlyControl;
   const mode: RoomMode = room.roomState.mode;
+  const updater = useAutoUpdater();
   const effectiveTransport: CinemaTransport = 'hls';
 
   const cinema = useCinemaPlayer({
@@ -560,6 +562,9 @@ export default function App() {
             ? `${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/download/desktop`
             : null
         }
+        updateVersion={updater.availableVersion}
+        updateInstalling={updater.installing}
+        onInstallUpdate={() => void updater.installUpdate()}
         onToggleHud={() => setHudVisible((v) => !v)}
         onToggleShare={() => {
           setTracksOpen(false);
@@ -630,7 +635,8 @@ export default function App() {
       />
 
       <TrackPopover
-        open={tracksOpen && mode === 'cinema' && isHost}
+        open={tracksOpen && mode === 'cinema'}
+        canUpload={isHost}
         mediaInfo={cinema.mediaInfo}
         activeAudioTrack={cinema.activeAudioTrack}
         activeSubtitleId={cinema.activeSubtitleId}

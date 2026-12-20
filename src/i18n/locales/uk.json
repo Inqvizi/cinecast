@@ -134,6 +134,10 @@
     "invalid": "Формат: ГГ:ХХ:СС, ХХ:СС або секунди",
     "resumed": "Продовжено з {{time}}"
   },
+  "updater": {
+    "available": "Оновити v{{version}}",
+    "installing": "Оновлення..."
+  },
   "errors": {
     "serverUnreachable": "Немає зв'язку із сервером CineCast",
     "unsupportedFile": "Непідтримуваний тип файлу",
