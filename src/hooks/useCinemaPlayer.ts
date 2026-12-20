@@ -33,7 +33,6 @@ export function useCinemaPlayer({
   roomState,
   clock,
   active,
-  onControl,
   onTelemetry,
   onError,
 }: UseCinemaPlayerOptions) {
@@ -56,8 +55,6 @@ export function useCinemaPlayer({
   const seekInFlightRef = useRef(false);
   const loadedEndRef = useRef(0);
   const cueOriginalsRef = useRef<WeakMap<VTTCue, { start: number; end: number }>>(new WeakMap());
-  const onControlRef = useRef(onControl);
-  onControlRef.current = onControl;
   const onTelemetryRef = useRef(onTelemetry);
   onTelemetryRef.current = onTelemetry;
   const onErrorRef = useRef(onError);
@@ -290,6 +287,7 @@ export function useCinemaPlayer({
     if (!active || !video) return;
 
     const handleTimeUpdate = () => {
+      if (seekInFlightRef.current) return;
       setCurrentTime(hlsStartOffset + video.currentTime);
       if (video.buffered.length > 0) {
         const end = video.buffered.end(video.buffered.length - 1);
@@ -297,33 +295,22 @@ export function useCinemaPlayer({
       }
     };
     const handleProgress = () => {
+      if (seekInFlightRef.current) return;
       if (video.buffered.length > 0) {
         const end = video.buffered.end(video.buffered.length - 1);
         setBufferedEnd(Math.max(hlsStartOffset + end, hlsStartOffset + loadedEndRef.current));
       }
     };
-    const handlePlay = () => {
-      if (!isRemoteUpdateRef.current) onControlRef.current('play', hlsStartOffset + video.currentTime);
-    };
-    const handlePause = () => {
-      if (!isRemoteUpdateRef.current) onControlRef.current('pause', hlsStartOffset + video.currentTime);
-    };
-    const handleSeeked = () => {
-      if (!isRemoteUpdateRef.current) onControlRef.current('seek', hlsStartOffset + video.currentTime);
-    };
 
+    // Room playback controls (play/pause/seek) are sent explicitly by UI actions and
+    // keyboard shortcuts. Native <video> events must never echo back to the room server,
+    // because HLS manifest reloads and recovery emit synthetic seeked/pause events at 0.
     video.addEventListener('timeupdate', handleTimeUpdate);
     video.addEventListener('progress', handleProgress);
-    video.addEventListener('play', handlePlay);
-    video.addEventListener('pause', handlePause);
-    video.addEventListener('seeked', handleSeeked);
 
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
       video.removeEventListener('progress', handleProgress);
-      video.removeEventListener('play', handlePlay);
-      video.removeEventListener('pause', handlePause);
-      video.removeEventListener('seeked', handleSeeked);
     };
   }, [active, videoRef, hlsStartOffset]);
 
