@@ -1,0 +1,110 @@
+{
+  "app": {
+    "name": "CineCast",
+    "roleHost": "Хост",
+    "roleViewer": "Глядач"
+  },
+  "mode": {
+    "cinema": "Кіно",
+    "screen": "Екран"
+  },
+  "topbar": {
+    "hud": "HUD",
+    "hudTooltip": "Показати або приховати телеметрію кімнати",
+    "languageToggle": "Змінити мову",
+    "pinLabel": "PIN",
+    "copyLink": "Копіювати лінк",
+    "linkCopied": "Посилання скопійовано",
+    "serverOnline": "Сервер готовий",
+    "serverOffline": "З'єднання",
+    "hostOnly": "Лише хост",
+    "everyoneControl": "Усі",
+    "openFile": "Відкрити файл"
+  },
+  "stage": {
+    "idleCinemaTitle": "Перетягніть відеофайл для режиму Кіно",
+    "idleCinemaSubtitle": "Підтримка MKV та MP4 з ремуксом відео без втрат і локальним вибором аудіо та субтитрів.",
+    "idleScreenTitle": "Запустити трансляцію екрана 60fps",
+    "idleScreenSubtitle": "Захоплення 1080p або 1440p при 60fps із чистим стереозвуком для балансу з Discord.",
+    "openFileAction": "Обрати медіафайл",
+    "startShareAction": "Показати екран",
+    "stopShareAction": "Зупинити показ",
+    "dropOverlayTitle": "Перетягніть відео або субтитри",
+    "dropOverlayHint": "Відео (.mkv, .mp4) завантажується для кімнати; .srt додається локально як субтитри.",
+    "waitingForHost": "Очікування запуску відтворення або трансляції від хоста"
+  },
+  "transport": {
+    "play": "Відтворити",
+    "pause": "Пауза",
+    "seek": "Перемотування",
+    "mute": "Вимкнути звук",
+    "unmute": "Увімкнути звук",
+    "volume": "Локальна гучність",
+    "tracks": "Аудіо та субтитри",
+    "fullscreen": "На весь екран",
+    "exitFullscreen": "Вийти з повного екрана",
+    "live": "НАЖИВО",
+    "controlsLocked": "Керування лише у хоста"
+  },
+  "tracks": {
+    "audioColumn": "Аудіо",
+    "subtitlesColumn": "Субтитри",
+    "noAudio": "Немає аудіодоріжок",
+    "noSubtitles": "Субтитри не завантажено",
+    "subtitlesOff": "Вимк.",
+    "uploadSrt": "Додати .srt файл",
+    "fontSize": "Розмір",
+    "offset": "Зсув",
+    "resetOffset": "Скинути",
+    "externalBadge": "ЗОВН",
+    "embeddedBadge": "ВБУД"
+  },
+  "screen": {
+    "resolution": "Роздільність",
+    "bitrate": "Макс. бітрейт",
+    "contentHint": "Пріоритет потоку",
+    "hintMotion": "Рух (60fps)",
+    "hintDetail": "Деталізація (текст)"
+  },
+  "hud": {
+    "title": "Телеметрія кімнати",
+    "participants": "Учасники",
+    "stream": "Потік",
+    "drift": "Розсинхрон",
+    "ping": "Пінг",
+    "statusSynced": "Синхр.",
+    "statusSoftSync": "М'яка синхр.",
+    "statusBuffering": "Буфер",
+    "statusDrift": "Синхронізація",
+    "emptyStream": "Немає активного потоку"
+  },
+  "auth": {
+    "title": "Введіть PIN кімнати",
+    "subtitle": "Запитайте у хоста 4-значний PIN або відкрийте посилання-запрошення з ключем.",
+    "pinPlaceholder": "0000",
+    "nameLabel": "Ім'я",
+    "namePlaceholder": "Глядач",
+    "joinAction": "Увійти",
+    "invalidPin": "Невірний PIN або ключ доступу"
+  },
+  "tunnel": {
+    "start": "Запустити тунель",
+    "stop": "Зупинити тунель",
+    "starting": "Запуск тунелю...",
+    "active": "Публічний лінк активний",
+    "unavailable": "cloudflared не знайдено"
+  },
+  "shortcuts": {
+    "playPause": "Пуск / Пауза",
+    "seekBack": "Назад -5с",
+    "seekForward": "Вперед +5с",
+    "mute": "Звук увімк./вимк.",
+    "fullscreen": "Повний екран",
+    "hud": "Показати HUD"
+  },
+  "errors": {
+    "serverUnreachable": "Немає зв'язку із сервером CineCast",
+    "unsupportedFile": "Непідтримуваний тип файлу",
+    "ffmpegMissing": "ffmpeg не знайдено в PATH"
+  }
+}

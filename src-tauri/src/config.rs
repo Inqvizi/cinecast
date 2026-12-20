@@ -1,0 +1,108 @@
+use std::path::PathBuf;
+
+use rand::Rng;
+use serde::Serialize;
+use uuid::Uuid;
+
+pub const DEFAULT_SERVER_PORT: u16 = 38420;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BinaryAvailability {
+    pub ffmpeg: Option<String>,
+    pub ffprobe: Option<String>,
+    pub cloudflared: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub session_id: String,
+    pub preferred_port: u16,
+    pub room_key: String,
+    pub room_pin: String,
+    pub host_token: String,
+    pub temp_dir: PathBuf,
+    pub binaries: BinaryAvailability,
+}
+
+impl ServerConfig {
+    pub fn new_default() -> Self {
+        let session_id = Uuid::new_v4().simple().to_string();
+        let temp_dir = std::env::temp_dir().join(format!("cinecast-{session_id}"));
+        let pin_num: u16 = rand::thread_rng().gen_range(0..10_000);
+        let room_pin = format!("{pin_num:04}");
+
+        let preferred_port = std::env::var("CINECAST_PORT")
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(DEFAULT_SERVER_PORT);
+
+        Self {
+            session_id,
+            preferred_port,
+            room_key: Uuid::new_v4().simple().to_string(),
+            room_pin,
+            host_token: Uuid::new_v4().simple().to_string(),
+            temp_dir,
+            binaries: BinaryAvailability {
+                ffmpeg: resolve_binary("ffmpeg", "CINECAST_FFMPEG")
+                    .map(|p| p.to_string_lossy().into_owned()),
+                ffprobe: resolve_binary("ffprobe", "CINECAST_FFPROBE")
+                    .map(|p| p.to_string_lossy().into_owned()),
+                cloudflared: resolve_binary("cloudflared", "CINECAST_CLOUDFLARED")
+                    .map(|p| p.to_string_lossy().into_owned()),
+            },
+        }
+    }
+}
+
+/// Resolution order per AGENTS.md:
+/// 1. Bundled sidecar / executable directory
+/// 2. Explicit environment override
+/// 3. System PATH
+pub fn resolve_binary(name: &str, env_var: &str) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(dir) = current_exe.parent() {
+            let candidate = dir.join(&exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    if let Ok(override_path) = std::env::var(env_var) {
+        let candidate = PathBuf::from(override_path);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(&exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_valid_pin_and_unique_tokens() {
+        let a = ServerConfig::new_default();
+        let b = ServerConfig::new_default();
+
+        assert_eq!(a.room_pin.len(), 4);
+        assert!(a.room_pin.chars().all(|c| c.is_ascii_digit()));
+        assert_ne!(a.room_key, b.room_key);
+        assert_ne!(a.host_token, b.host_token);
+        assert_ne!(a.temp_dir, b.temp_dir);
+    }
+}
