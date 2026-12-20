@@ -12,6 +12,7 @@ pub struct BinaryAvailability {
     pub ffmpeg: Option<String>,
     pub ffprobe: Option<String>,
     pub cloudflared: Option<String>,
+    pub mpv: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +51,8 @@ impl ServerConfig {
                 ffprobe: resolve_binary("ffprobe", "CINECAST_FFPROBE")
                     .map(|p| p.to_string_lossy().into_owned()),
                 cloudflared: resolve_binary("cloudflared", "CINECAST_CLOUDFLARED")
+                    .map(|p| p.to_string_lossy().into_owned()),
+                mpv: resolve_binary("mpv", "CINECAST_MPV")
                     .map(|p| p.to_string_lossy().into_owned()),
             },
         }

@@ -49,6 +49,7 @@ export function useRoomSocket({
   const [authenticated, setAuthenticated] = useState(false);
   const [peerId, setPeerId] = useState<string | null>(null);
   const [role, setRole] = useState<AuthRole>('viewer');
+  const [streamToken, setStreamToken] = useState<string | null>(null);
   const [roomState, setRoomState] = useState<RoomState>(DEFAULT_ROOM_STATE);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [pingMs, setPingMs] = useState<number | null>(null);
@@ -128,6 +129,7 @@ export function useRoomSocket({
             setAuthenticated(true);
             setPeerId(msg.peerId);
             setRole(msg.role);
+            setStreamToken(msg.streamToken);
             setRoomState(msg.state);
             setParticipants(msg.participants);
             setLastError(null);
@@ -243,6 +245,7 @@ export function useRoomSocket({
     authenticated,
     peerId,
     role,
+    streamToken,
     roomState,
     participants,
     pingMs,

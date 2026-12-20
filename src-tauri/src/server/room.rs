@@ -94,6 +94,8 @@ pub enum ServerMessage {
         #[serde(rename = "peerId")]
         peer_id: String,
         role: AuthRole,
+        #[serde(rename = "streamToken")]
+        stream_token: String,
         state: RoomState,
         participants: Vec<Participant>,
     },
