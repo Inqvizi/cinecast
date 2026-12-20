@@ -10,16 +10,24 @@ use crate::protocol::{now_ms, PlaybackAction, RoomState};
 
 #[derive(Debug)]
 pub enum WsCommand {
-    PlaybackControl { action: PlaybackAction, media_time: f64 },
+    PlaybackControl {
+        action: PlaybackAction,
+        media_time: f64,
+    },
 }
 
 #[derive(Debug)]
 pub enum WsEvent {
     Connected,
     Disconnected(String),
-    Welcome { stream_token: String, state: RoomState },
+    Welcome {
+        stream_token: String,
+        state: RoomState,
+    },
     RoomState(RoomState),
-    Pong { ping_ms: u32 },
+    Pong {
+        ping_ms: u32,
+    },
     Error(String),
 }
 

@@ -28,7 +28,12 @@ impl Default for MpvEmbed {
 
 impl MpvEmbed {
     pub fn new() -> Self {
-        Self { child: None, cmd_tx: None, running: Arc::new(AtomicBool::new(false)), child_hwnd: None }
+        Self {
+            child: None,
+            cmd_tx: None,
+            running: Arc::new(AtomicBool::new(false)),
+            child_hwnd: None,
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -121,9 +126,22 @@ impl MpvEmbed {
                 FindWindowExW, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
             };
             unsafe {
-                let child = FindWindowExW(parent as _, std::ptr::null_mut(), std::ptr::null(), std::ptr::null());
+                let child = FindWindowExW(
+                    parent as _,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                );
                 if !child.is_null() {
-                    SetWindowPos(child, std::ptr::null_mut(), _x, _y, _w.max(1), _h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+                    SetWindowPos(
+                        child,
+                        std::ptr::null_mut(),
+                        _x,
+                        _y,
+                        _w.max(1),
+                        _h.max(1),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
             }
         }

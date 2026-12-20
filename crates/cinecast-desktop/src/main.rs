@@ -120,8 +120,16 @@ impl CineCastApp {
             return;
         };
         let pin = {
-            let clean: String = self.pin_input.chars().filter(|c| c.is_ascii_digit()).collect();
-            if clean.len() == 4 { Some(clean) } else { None }
+            let clean: String = self
+                .pin_input
+                .chars()
+                .filter(|c| c.is_ascii_digit())
+                .collect();
+            if clean.len() == 4 {
+                Some(clean)
+            } else {
+                None
+            }
         };
         if parsed.key.is_none() && pin.is_none() {
             self.status_text = "Provide ?key=... in URL or 4-digit PIN".to_string();
@@ -130,12 +138,8 @@ impl CineCastApp {
 
         self.disconnect();
         let ws_url = parsed.ws_url();
-        let (worker, rx) = WsWorker::spawn(
-            ws_url,
-            parsed.key,
-            pin,
-            self.name_input.trim().to_string(),
-        );
+        let (worker, rx) =
+            WsWorker::spawn(ws_url, parsed.key, pin, self.name_input.trim().to_string());
         self.base_url = Some(parsed.base_url);
         self.ws = Some(worker);
         self.ws_rx = Some(rx);
@@ -177,7 +181,10 @@ impl CineCastApp {
                     self.authenticated = false;
                     self.status_text = format!("Disconnected: {reason}");
                 }
-                WsEvent::Welcome { stream_token, state } => {
+                WsEvent::Welcome {
+                    stream_token,
+                    state,
+                } => {
                     self.authenticated = true;
                     self.stream_token = Some(stream_token);
                     self.room_state = state;
@@ -200,9 +207,12 @@ impl CineCastApp {
             && self.room_state.media_revision > 0
             && self.room_state.media_revision != self.loaded_revision
         {
-            if let (Some(mpv_path), Some(base_url), Some(token), Some(hwnd)) =
-                (&self.mpv_path, &self.base_url, &self.stream_token, parent_hwnd)
-            {
+            if let (Some(mpv_path), Some(base_url), Some(token), Some(hwnd)) = (
+                &self.mpv_path,
+                &self.base_url,
+                &self.stream_token,
+                parent_hwnd,
+            ) {
                 let stream_url = format!("{base_url}/api/media/stream?key={token}");
                 let start = self.room_state.projected_time_now();
                 if let Err(err) = self.mpv.open_embedded(
@@ -230,7 +240,8 @@ impl CineCastApp {
             let target = self.room_state.projected_time_now();
             self.local_time = target;
             self.mpv.sync(!self.room_state.is_playing, target);
-            self.mpv.set_volume(if self.muted { 0.0 } else { self.volume as f64 });
+            self.mpv
+                .set_volume(if self.muted { 0.0 } else { self.volume as f64 });
         }
     }
 }
@@ -243,10 +254,18 @@ impl eframe::App for CineCastApp {
         // Top control bar
         egui::TopBottomPanel::top("top_bar")
             .exact_height(46.0)
-            .frame(egui::Frame::NONE.fill(SURFACE).inner_margin(egui::Margin::symmetric(12, 8)))
+            .frame(
+                egui::Frame::NONE
+                    .fill(SURFACE)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let dot_color = if self.authenticated { STATUS_OK } else { STATUS_WARN };
+                    let dot_color = if self.authenticated {
+                        STATUS_OK
+                    } else {
+                        STATUS_WARN
+                    };
                     ui.label(RichText::new("●").color(dot_color));
                     ui.label(RichText::new("CineCast").strong().color(TEXT_PRIMARY));
                     ui.label(
@@ -299,11 +318,19 @@ impl eframe::App for CineCastApp {
         // Bottom transport bar
         egui::TopBottomPanel::bottom("transport_bar")
             .exact_height(56.0)
-            .frame(egui::Frame::NONE.fill(SURFACE).inner_margin(egui::Margin::symmetric(12, 8)))
+            .frame(
+                egui::Frame::NONE
+                    .fill(SURFACE)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
             .show(ctx, |ui| {
                 let target = self.room_state.projected_time_now();
                 ui.horizontal(|ui| {
-                    let play_label = if self.room_state.is_playing { "Pause" } else { "Play" };
+                    let play_label = if self.room_state.is_playing {
+                        "Pause"
+                    } else {
+                        "Play"
+                    };
                     if ui.button(play_label).clicked() {
                         let next = if self.room_state.is_playing {
                             PlaybackAction::Pause
@@ -362,7 +389,11 @@ impl eframe::App for CineCastApp {
                                     .color(TEXT_PRIMARY),
                             );
                             ui.add_space(6.0);
-                            ui.label(RichText::new(&self.status_text).size(12.0).color(TEXT_SECONDARY));
+                            ui.label(
+                                RichText::new(&self.status_text)
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                            );
                         });
                     });
                 }
