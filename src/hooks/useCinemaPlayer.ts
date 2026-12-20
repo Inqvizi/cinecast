@@ -158,7 +158,9 @@ export function useCinemaPlayer({
       setLocalStatus(decision.status);
       setLocalDriftMs(driftMs);
       setCurrentTime(video.currentTime);
-      if (Number.isFinite(video.duration) && video.duration > 0) {
+      if (mediaInfo.duration > 0) {
+        setDuration(mediaInfo.duration);
+      } else if (Number.isFinite(video.duration) && video.duration > 0) {
         setDuration(video.duration);
       }
 
