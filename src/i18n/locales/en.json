@@ -21,7 +21,8 @@
     "everyoneControl": "Everyone",
     "openFile": "Open file",
     "joinRoom": "Join Room",
-    "leaveRoom": "Leave Room"
+    "leaveRoom": "Leave Room",
+    "downloadApp": "Desktop App"
   },
   "join": {
     "title": "Join a Remote Room",
