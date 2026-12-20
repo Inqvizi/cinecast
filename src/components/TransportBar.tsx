@@ -1,4 +1,5 @@
 import {
+  Lock,
   Maximize2,
   Minimize2,
   Pause,
@@ -8,17 +9,20 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { RoomMode } from './TopBar';
+import type { RoomMode } from '../types/protocol';
 
 interface TransportBarProps {
   mode: RoomMode;
   isPlaying: boolean;
+  canControl: boolean;
   currentTime: number;
   duration: number;
   volume: number;
   muted: boolean;
   isFullscreen: boolean;
+  tracksOpen: boolean;
   visible: boolean;
+  screenControls?: React.ReactNode;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onVolumeChange: (volume: number) => void;
@@ -42,12 +46,15 @@ function formatTimecode(seconds: number): string {
 export function TransportBar({
   mode,
   isPlaying,
+  canControl,
   currentTime,
   duration,
   volume,
   muted,
   isFullscreen,
+  tracksOpen,
   visible,
+  screenControls,
   onTogglePlay,
   onSeek,
   onVolumeChange,
@@ -70,26 +77,36 @@ export function TransportBar({
           min={0}
           max={duration > 0 ? duration : 1}
           step={0.1}
+          disabled={!canControl}
           value={Math.min(currentTime, duration > 0 ? duration : 1)}
           onChange={(e) => onSeek(Number(e.target.value))}
           aria-label={t('transport.seek')}
-          className="cc-slider w-full"
+          className="cc-slider w-full disabled:opacity-50"
         />
       )}
 
-      <div className="flex items-center justify-between gap-3 h-7">
-        {/* Left: Play/Pause + Timecode */}
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center justify-between gap-3 min-h-7 flex-wrap">
+        {/* Left: Play/Pause + Timecode or LIVE + Screen controls */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           {mode === 'cinema' ? (
             <>
               <button
                 type="button"
+                disabled={!canControl}
                 onClick={onTogglePlay}
-                title={isPlaying ? t('transport.pause') : t('transport.play')}
+                title={
+                  !canControl
+                    ? t('transport.controlsLocked')
+                    : isPlaying
+                      ? t('transport.pause')
+                      : t('transport.play')
+                }
                 aria-label={isPlaying ? t('transport.pause') : t('transport.play')}
-                className="w-7 h-7 flex items-center justify-center rounded text-text-primary hover:bg-elevated transition-colors cursor-pointer"
+                className="w-7 h-7 flex items-center justify-center rounded text-text-primary hover:bg-elevated transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isPlaying ? (
+                {!canControl ? (
+                  <Lock size={14} strokeWidth={1.75} />
+                ) : isPlaying ? (
                   <Pause size={15} strokeWidth={1.75} />
                 ) : (
                   <Play size={15} strokeWidth={1.75} />
@@ -102,12 +119,15 @@ export function TransportBar({
               </div>
             </>
           ) : (
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-bg border border-border">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-error" />
-              <span className="font-metric text-[11px] font-medium tracking-wider text-text-primary">
-                {t('transport.live')}
-              </span>
-            </div>
+            <>
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-bg border border-border">
+                <span className="w-1.5 h-1.5 rounded-full bg-status-error" />
+                <span className="font-metric text-[11px] font-medium tracking-wider text-text-primary">
+                  {t('transport.live')}
+                </span>
+              </div>
+              {screenControls}
+            </>
           )}
         </div>
 
@@ -150,7 +170,12 @@ export function TransportBar({
               onClick={onToggleTracks}
               title={t('transport.tracks')}
               aria-label={t('transport.tracks')}
-              className="w-7 h-7 flex items-center justify-center rounded text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors cursor-pointer"
+              aria-pressed={tracksOpen}
+              className={`w-7 h-7 flex items-center justify-center rounded transition-colors cursor-pointer ${
+                tracksOpen
+                  ? 'bg-elevated text-accent'
+                  : 'text-text-secondary hover:text-text-primary hover:bg-elevated'
+              }`}
             >
               <Subtitles size={15} strokeWidth={1.75} />
             </button>

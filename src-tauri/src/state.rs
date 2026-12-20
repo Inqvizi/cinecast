@@ -13,6 +13,7 @@ use crate::{
     media::MediaSessionManager,
     process::ProcessRegistry,
     server::{auth::SessionStore, room::RoomHub},
+    tunnel::TunnelManager,
 };
 
 #[derive(Clone)]
@@ -22,6 +23,7 @@ pub struct AppState {
     pub room: Arc<RoomHub>,
     pub sessions: Arc<SessionStore>,
     pub media: Arc<MediaSessionManager>,
+    pub tunnel: Arc<TunnelManager>,
     pub cancel: CancellationToken,
     pub bound_port: Arc<AtomicU16>,
     pub frontend_dir: PathBuf,
@@ -36,6 +38,7 @@ impl AppState {
             room: Arc::new(RoomHub::new()),
             sessions: Arc::new(SessionStore::new()),
             media: Arc::new(MediaSessionManager::new()),
+            tunnel: Arc::new(TunnelManager::new()),
             cancel: CancellationToken::new(),
             bound_port: Arc::new(AtomicU16::new(preferred)),
             frontend_dir,

@@ -5,6 +5,7 @@ pub mod media;
 pub mod process;
 pub mod server;
 pub mod state;
+pub mod tunnel;
 
 use std::path::PathBuf;
 
@@ -88,6 +89,9 @@ pub fn run() {
             commands::pick_media_file,
             commands::load_media_path,
             commands::upload_local_subtitle,
+            commands::get_tunnel_status,
+            commands::start_tunnel,
+            commands::stop_tunnel,
         ])
         .setup(move |app| {
             let main_window = app.get_webview_window("main");
