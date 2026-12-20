@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Film, FolderOpen, MonitorUp } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { Film, FolderOpen, LogIn, MonitorUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { RoomMode, SubtitleTrackInfo } from '../types/protocol';
 
@@ -12,10 +12,13 @@ interface PlayerStageProps {
   subtitleUrl: string | null;
   volume: number;
   muted: boolean;
+  osdText: string | null;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   onOpenFile?: () => void;
   onStartShare?: () => void;
+  onJoinRoom?: () => void;
   onStageClick?: () => void;
+  onDoubleClickZone?: (zone: 'left' | 'center' | 'right') => void;
 }
 
 export function PlayerStage({
@@ -27,12 +30,16 @@ export function PlayerStage({
   subtitleUrl,
   volume,
   muted,
+  osdText,
   videoRef,
   onOpenFile,
   onStartShare,
+  onJoinRoom,
   onStageClick,
+  onDoubleClickZone,
 }: PlayerStageProps) {
   const { t } = useTranslation();
+  const clickTimerRef = useRef<number | null>(null);
 
   // Attach MediaStream in Screen Share mode.
   useEffect(() => {
@@ -61,6 +68,37 @@ export function PlayerStage({
     video.muted = mode === 'screen' && isHost ? true : muted;
   }, [volume, muted, mode, isHost, videoRef]);
 
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleVideoClick = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+      return;
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      onStageClick?.();
+    }, 200);
+  };
+
+  const handleVideoDoubleClick = (e: React.MouseEvent<HTMLVideoElement>) => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rel = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const zone = rel < 0.3 ? 'left' : rel > 0.7 ? 'right' : 'center';
+    onDoubleClickZone?.(zone);
+  };
+
   const showVideo = (mode === 'cinema' && hasMedia) || (mode === 'screen' && screenStream !== null);
 
   return (
@@ -69,7 +107,8 @@ export function PlayerStage({
         ref={videoRef}
         playsInline
         crossOrigin="anonymous"
-        onClick={onStageClick}
+        onClick={handleVideoClick}
+        onDoubleClick={handleVideoDoubleClick}
         className={`w-full h-full object-contain bg-bg ${showVideo ? 'block' : 'hidden'}`}
       >
         {mode === 'cinema' && activeSubtitle && subtitleUrl && (
@@ -83,6 +122,13 @@ export function PlayerStage({
           />
         )}
       </video>
+
+      {/* Minimal utilitarian OSD flash (mpv/VLC-style) */}
+      {osdText && (
+        <div className="fixed top-14 left-4 z-30 px-2.5 py-1 rounded border border-border-active bg-surface/92 font-metric text-xs text-text-primary pointer-events-none">
+          {osdText}
+        </div>
+      )}
 
       {!showVideo && (
         <div className="flex flex-col items-center text-center max-w-md px-6 gap-4">
@@ -107,27 +153,40 @@ export function PlayerStage({
             </p>
           </div>
 
-          {isHost && mode === 'cinema' && onOpenFile && (
-            <button
-              type="button"
-              onClick={onOpenFile}
-              className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded bg-accent text-[#0B0C0E] hover:bg-accent-hover transition-colors cursor-pointer"
-            >
-              <FolderOpen size={14} strokeWidth={1.75} />
-              <span>{t('stage.openFileAction')}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {isHost && mode === 'cinema' && onOpenFile && (
+              <button
+                type="button"
+                onClick={onOpenFile}
+                className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded bg-accent text-[#0B0C0E] hover:bg-accent-hover transition-colors cursor-pointer"
+              >
+                <FolderOpen size={14} strokeWidth={1.75} />
+                <span>{t('stage.openFileAction')}</span>
+              </button>
+            )}
 
-          {isHost && mode === 'screen' && onStartShare && (
-            <button
-              type="button"
-              onClick={onStartShare}
-              className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded bg-accent text-[#0B0C0E] hover:bg-accent-hover transition-colors cursor-pointer"
-            >
-              <MonitorUp size={14} strokeWidth={1.75} />
-              <span>{t('stage.startShareAction')}</span>
-            </button>
-          )}
+            {isHost && mode === 'screen' && onStartShare && (
+              <button
+                type="button"
+                onClick={onStartShare}
+                className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded bg-accent text-[#0B0C0E] hover:bg-accent-hover transition-colors cursor-pointer"
+              >
+                <MonitorUp size={14} strokeWidth={1.75} />
+                <span>{t('stage.startShareAction')}</span>
+              </button>
+            )}
+
+            {isHost && onJoinRoom && (
+              <button
+                type="button"
+                onClick={onJoinRoom}
+                className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded border border-border hover:border-border-active text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              >
+                <LogIn size={14} strokeWidth={1.75} />
+                <span>{t('topbar.joinRoom')}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </main>

@@ -7,21 +7,25 @@ import type { MediaInfo, PlaybackAction, RoomState, SyncStatus } from '../types/
 interface UseCinemaPlayerOptions {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   serverPort: number;
+  remoteBaseUrl?: string | null;
   roomState: RoomState;
   clock: ClockSyncTracker;
   active: boolean;
   onControl: (action: PlaybackAction, mediaTime: number) => void;
   onTelemetry: (driftMs: number | null, status: SyncStatus) => void;
+  onError?: (message: string) => void;
 }
 
 export function useCinemaPlayer({
   videoRef,
   serverPort,
+  remoteBaseUrl,
   roomState,
   clock,
   active,
   onControl,
   onTelemetry,
+  onError,
 }: UseCinemaPlayerOptions) {
   const [mediaInfo, setMediaInfo] = useState<MediaInfo | null>(null);
   const [activeAudioTrack, setActiveAudioTrack] = useState(0);
@@ -32,6 +36,7 @@ export function useCinemaPlayer({
   const [localDriftMs, setLocalDriftMs] = useState<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
 
   const hlsRef = useRef<Hls | null>(null);
   const isRemoteUpdateRef = useRef(false);
@@ -40,10 +45,12 @@ export function useCinemaPlayer({
   onControlRef.current = onControl;
   const onTelemetryRef = useRef(onTelemetry);
   onTelemetryRef.current = onTelemetry;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const refreshMediaInfo = useCallback(async () => {
     try {
-      const res = await fetch(`${getApiBaseUrl(serverPort)}/api/media/info`);
+      const res = await fetch(`${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/media/info`);
       if (res.ok) {
         const info = (await res.json()) as MediaInfo | null;
         setMediaInfo(info);
@@ -54,7 +61,7 @@ export function useCinemaPlayer({
     } catch {
       // Ignore transient network errors.
     }
-  }, [serverPort]);
+  }, [serverPort, remoteBaseUrl]);
 
   // Fetch media metadata whenever media revision changes.
   useEffect(() => {
@@ -74,7 +81,7 @@ export function useCinemaPlayer({
       return;
     }
 
-    const src = `${getApiBaseUrl(serverPort)}/hls/master.m3u8?rev=${mediaInfo.revision}`;
+    const src = `${getApiBaseUrl(serverPort, remoteBaseUrl)}/hls/master.m3u8?rev=${mediaInfo.revision}`;
     let hls: Hls | null = null;
 
     if (Hls.isSupported()) {
@@ -91,6 +98,16 @@ export function useCinemaPlayer({
           hls.audioTrack = activeAudioTrack;
         }
       });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls?.startLoad();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls?.recoverMediaError();
+          }
+          onErrorRef.current?.(`HLS ${data.type}: ${data.details}`);
+        }
+      });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = src;
     }
@@ -99,9 +116,9 @@ export function useCinemaPlayer({
       hls?.destroy();
       hlsRef.current = null;
     };
-    // Intentionally recreate only when revision or active state changes.
+    // Intentionally recreate only when revision, remote URL, or active state changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, mediaInfo?.revision, serverPort, videoRef]);
+  }, [active, mediaInfo?.revision, serverPort, remoteBaseUrl, videoRef]);
 
   // Strictly per-viewer audio track switching — never emits room sync events.
   const selectAudioTrack = useCallback((index: number) => {
@@ -198,7 +215,17 @@ export function useCinemaPlayer({
     const video = videoRef.current;
     if (!active || !video) return;
 
-    const handleTimeUpdate = () => setCurrentTime(video.currentTime);
+    const handleTimeUpdate = () => {
+      setCurrentTime(video.currentTime);
+      if (video.buffered.length > 0) {
+        setBufferedEnd(video.buffered.end(video.buffered.length - 1));
+      }
+    };
+    const handleProgress = () => {
+      if (video.buffered.length > 0) {
+        setBufferedEnd(video.buffered.end(video.buffered.length - 1));
+      }
+    };
     const handlePlay = () => {
       if (!isRemoteUpdateRef.current) onControlRef.current('play', video.currentTime);
     };
@@ -210,12 +237,14 @@ export function useCinemaPlayer({
     };
 
     video.addEventListener('timeupdate', handleTimeUpdate);
+    video.addEventListener('progress', handleProgress);
     video.addEventListener('play', handlePlay);
     video.addEventListener('pause', handlePause);
     video.addEventListener('seeked', handleSeeked);
 
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
+      video.removeEventListener('progress', handleProgress);
       video.removeEventListener('play', handlePlay);
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('seeked', handleSeeked);
@@ -241,5 +270,6 @@ export function useCinemaPlayer({
     localDriftMs,
     currentTime,
     duration,
+    bufferedEnd,
   };
 }

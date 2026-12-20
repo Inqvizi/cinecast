@@ -12,6 +12,8 @@ pub struct VideoStreamInfo {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    pub transcoding: bool,
+    pub video_encoder: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,6 +138,8 @@ pub async fn probe_media(
                     width: stream.width.unwrap_or(0),
                     height: stream.height.unwrap_or(0),
                     fps: parse_fps(stream.r_frame_rate.as_deref()),
+                    transcoding: false,
+                    video_encoder: "copy".to_string(),
                 });
             }
             "audio" => {
