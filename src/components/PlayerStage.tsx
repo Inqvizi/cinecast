@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
-import { Film, FolderOpen, LogIn, MonitorUp } from 'lucide-react';
+import { Film, FolderOpen, LogIn, MonitorPlay, MonitorUp, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { RoomMode, SubtitleTrackInfo } from '../types/protocol';
+import type { CinemaTransport, MediaInfo, RoomMode, SubtitleTrackInfo } from '../types/protocol';
 
 interface PlayerStageProps {
   mode: RoomMode;
+  transport: CinemaTransport;
   isHost: boolean;
   hasMedia: boolean;
+  mediaInfo: MediaInfo | null;
+  mpvRunning: boolean;
   screenStream: MediaStream | null;
   activeSubtitle: SubtitleTrackInfo | null;
   subtitleUrl: string | null;
@@ -17,14 +20,19 @@ interface PlayerStageProps {
   onOpenFile?: () => void;
   onStartShare?: () => void;
   onJoinRoom?: () => void;
+  onReopenMpv?: () => void;
+  onSwitchToHls?: () => void;
   onStageClick?: () => void;
   onDoubleClickZone?: (zone: 'left' | 'center' | 'right') => void;
 }
 
 export function PlayerStage({
   mode,
+  transport,
   isHost,
   hasMedia,
+  mediaInfo,
+  mpvRunning,
   screenStream,
   activeSubtitle,
   subtitleUrl,
@@ -35,6 +43,8 @@ export function PlayerStage({
   onOpenFile,
   onStartShare,
   onJoinRoom,
+  onReopenMpv,
+  onSwitchToHls,
   onStageClick,
   onDoubleClickZone,
 }: PlayerStageProps) {
@@ -99,7 +109,10 @@ export function PlayerStage({
     onDoubleClickZone?.(zone);
   };
 
-  const showVideo = (mode === 'cinema' && hasMedia) || (mode === 'screen' && screenStream !== null);
+  const showMpvPanel = mode === 'cinema' && hasMedia && transport === 'mpv';
+  const showVideo =
+    (mode === 'cinema' && hasMedia && transport === 'hls') ||
+    (mode === 'screen' && screenStream !== null);
 
   return (
     <main className="relative w-full h-full bg-bg flex items-center justify-center overflow-hidden">
@@ -130,7 +143,68 @@ export function PlayerStage({
         </div>
       )}
 
-      {!showVideo && (
+      {showMpvPanel && mediaInfo && (
+        <div className="w-full max-w-md mx-6 rounded-md border border-border bg-surface p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded bg-elevated border border-border flex items-center justify-center text-accent shrink-0">
+                <MonitorPlay size={18} strokeWidth={1.75} />
+              </div>
+              <div className="min-w-0">
+                <div className="font-metric text-[10px] tracking-wider text-accent">
+                  {t('stage.mpvBadge')}
+                </div>
+                <p className="text-xs font-medium text-text-primary truncate">
+                  {mediaInfo.fileName}
+                </p>
+              </div>
+            </div>
+            <span
+              className="w-2 h-2 rounded-full shrink-0 mt-1.5"
+              style={{
+                backgroundColor: mpvRunning ? 'var(--color-status-ok)' : 'var(--color-status-warn)',
+              }}
+            />
+          </div>
+
+          <div className="rounded border border-border bg-bg px-3 py-2 flex items-center justify-between font-metric text-[11px] text-text-secondary">
+            <span>{mediaInfo.video.codec.toUpperCase()}</span>
+            <span>
+              {mediaInfo.video.width}x{mediaInfo.video.height}
+            </span>
+            <span>{Math.round(mediaInfo.video.fps)} fps</span>
+            <span>{mediaInfo.audioTracks.length} audio</span>
+          </div>
+
+          <p className="text-xs text-text-secondary">
+            {mpvRunning ? t('stage.mpvRunning') : t('stage.mpvClosed')}
+          </p>
+
+          <div className="flex items-center gap-2">
+            {onReopenMpv && (
+              <button
+                type="button"
+                onClick={onReopenMpv}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-accent text-[#0B0C0E] hover:bg-accent-hover transition-colors cursor-pointer"
+              >
+                <RefreshCw size={13} strokeWidth={1.75} />
+                <span>{t('stage.mpvReopen')}</span>
+              </button>
+            )}
+            {onSwitchToHls && (
+              <button
+                type="button"
+                onClick={onSwitchToHls}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-border hover:border-border-active text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              >
+                <span>{t('stage.mpvSwitchHls')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!showVideo && !showMpvPanel && (
         <div className="flex flex-col items-center text-center max-w-md px-6 gap-4">
           <div className="w-11 h-11 rounded-md bg-surface border border-border flex items-center justify-center text-text-secondary">
             {mode === 'cinema' ? (

@@ -43,7 +43,12 @@
     "stopShareAction": "Зупинити показ",
     "dropOverlayTitle": "Перетягніть відео або субтитри",
     "dropOverlayHint": "Відео (.mkv, .mp4) завантажується для кімнати; .srt додається локально як субтитри.",
-    "waitingForHost": "Очікування запуску відтворення або трансляції від хоста"
+    "waitingForHost": "Очікування запуску відтворення або трансляції від хоста",
+    "mpvBadge": "DIRECT · HTTP RANGE",
+    "mpvRunning": "Відтворюється у нативному вікні mpv без транскодування.",
+    "mpvClosed": "Вікно mpv закрито.",
+    "mpvReopen": "Відкрити mpv",
+    "mpvSwitchHls": "Перемкнути на Web HLS"
   },
   "transport": {
     "play": "Відтворити",
@@ -59,7 +64,10 @@
     "controlsLocked": "Керування лише у хоста",
     "skipBack": "Назад 10с",
     "skipForward": "Вперед 10с",
-    "transcoding": "Транскод"
+    "transcoding": "Транскод",
+    "hlsSeeking": "Перемотування HLS...",
+    "transportMpv": "Прямий mpv",
+    "transportHls": "Web HLS"
   },
   "tracks": {
     "audioColumn": "Аудіо",

@@ -44,6 +44,8 @@ pub struct MediaInfo {
     pub file_name: String,
     pub duration: f64,
     pub revision: u64,
+    pub hls_start_offset: f64,
+    pub hls_generation: u64,
     pub video: VideoStreamInfo,
     pub audio_tracks: Vec<AudioTrackInfo>,
     pub subtitles: Vec<SubtitleTrackInfo>,
@@ -184,7 +186,16 @@ pub async fn probe_media(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "media".to_string());
 
-    Ok(MediaInfo { file_name, duration, revision, video, audio_tracks, subtitles })
+    Ok(MediaInfo {
+        file_name,
+        duration,
+        revision,
+        hls_start_offset: 0.0,
+        hls_generation: 0,
+        video,
+        audio_tracks,
+        subtitles,
+    })
 }
 
 fn is_text_subtitle(codec: &str) -> bool {

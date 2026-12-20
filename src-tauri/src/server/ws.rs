@@ -153,12 +153,17 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                         };
                         let (room_state, participants) =
                             state.room.add_participant(participant, direct_tx.clone()).await;
+                        let stream_token = match role {
+                            AuthRole::Host => state.config.room_key.clone(),
+                            AuthRole::Viewer => state.sessions.issue_viewer_token().await,
+                        };
                         authed_role = Some(role);
                         send_direct(
                             &direct_tx,
                             &ServerMessage::Welcome {
                                 peer_id: peer_id.clone(),
                                 role,
+                                stream_token,
                                 state: room_state,
                                 participants,
                             },
