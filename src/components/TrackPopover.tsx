@@ -5,6 +5,7 @@ import type { MediaInfo } from '../types/protocol';
 
 interface TrackPopoverProps {
   open: boolean;
+  canUpload: boolean;
   mediaInfo: MediaInfo | null;
   activeAudioTrack: number;
   activeSubtitleId: string | null;
@@ -19,6 +20,7 @@ interface TrackPopoverProps {
 
 export function TrackPopover({
   open,
+  canUpload,
   mediaInfo,
   activeAudioTrack,
   activeSubtitleId,
@@ -79,25 +81,29 @@ export function TrackPopover({
           <span className="text-[10px] uppercase tracking-wider font-medium text-text-muted">
             {t('tracks.subtitlesColumn')}
           </span>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-border hover:border-border-active text-[10px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-          >
-            <Upload size={11} strokeWidth={1.75} />
-            <span>{t('tracks.uploadSrt')}</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".srt,.vtt"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) onUploadSrt(file);
-              e.target.value = '';
-            }}
-          />
+          {canUpload && (
+            <>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-border hover:border-border-active text-[10px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              >
+                <Upload size={11} strokeWidth={1.75} />
+                <span>{t('tracks.uploadSrt')}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".srt,.vtt"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUploadSrt(file);
+                  e.target.value = '';
+                }}
+              />
+            </>
+          )}
         </div>
 
         <div className="space-y-1 max-h-36 overflow-y-auto">

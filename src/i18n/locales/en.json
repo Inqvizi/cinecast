@@ -134,6 +134,10 @@
     "invalid": "Use HH:MM:SS, MM:SS, or seconds",
     "resumed": "Resumed at {{time}}"
   },
+  "updater": {
+    "available": "Update v{{version}}",
+    "installing": "Updating..."
+  },
   "errors": {
     "serverUnreachable": "Cannot reach CineCast server",
     "unsupportedFile": "Unsupported file type",

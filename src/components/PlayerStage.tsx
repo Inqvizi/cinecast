@@ -109,6 +109,21 @@ export function PlayerStage({
     onDoubleClickZone?.(zone);
   };
 
+  // Ensure the active <track> is explicitly switched to 'showing' so browsers render cues.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || mode !== 'cinema') return;
+    const syncTrackModes = () => {
+      for (let i = 0; i < video.textTracks.length; i++) {
+        const tr = video.textTracks[i];
+        tr.mode = activeSubtitle && tr.label === activeSubtitle.title ? 'showing' : 'disabled';
+      }
+    };
+    syncTrackModes();
+    const timer = window.setTimeout(syncTrackModes, 250);
+    return () => window.clearTimeout(timer);
+  }, [mode, activeSubtitle, subtitleUrl, videoRef]);
+
   const showMpvPanel = mode === 'cinema' && hasMedia && transport === 'mpv';
   const showVideo =
     (mode === 'cinema' && hasMedia && transport === 'hls') ||

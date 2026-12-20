@@ -315,7 +315,7 @@ export function TransportBar({
 
           <div className="h-4 w-px bg-border" />
 
-          {mode === 'cinema' && canControl && (
+          {mode === 'cinema' && (
             <button
               type="button"
               onClick={onToggleTracks}

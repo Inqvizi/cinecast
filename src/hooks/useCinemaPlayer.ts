@@ -191,13 +191,16 @@ export function useCinemaPlayer({
     document.documentElement.style.setProperty('--subtitle-font-size', map[subtitleFontSize]);
   }, [subtitleFontSize]);
 
-  // Apply subtitle offset relative to original VTTCue timings.
+  // Apply subtitle offset relative to original VTTCue timings, compensating for HLS -ss start offset
+  // so subtitles stay aligned even after jumping to e.g. 01:45:00.
   const applySubtitleOffset = useCallback(
-    (offsetSec: number) => {
+    (offsetSec: number, startOffsetSec: number) => {
       const video = videoRef.current;
       if (!video) return;
+      const effectiveOffset = offsetSec - startOffsetSec;
       for (let i = 0; i < video.textTracks.length; i++) {
         const track = video.textTracks[i];
+        track.mode = activeSubtitleId ? 'showing' : 'disabled';
         if (!track.cues) continue;
         for (let j = 0; j < track.cues.length; j++) {
           const cue = track.cues[j] as VTTCue;
@@ -206,17 +209,31 @@ export function useCinemaPlayer({
             orig = { start: cue.startTime, end: cue.endTime };
             cueOriginalsRef.current.set(cue, orig);
           }
-          cue.startTime = Math.max(0, orig.start + offsetSec);
-          cue.endTime = Math.max(cue.startTime + 0.05, orig.end + offsetSec);
+          const shiftedStart = orig.start + effectiveOffset;
+          const shiftedEnd = orig.end + effectiveOffset;
+          if (shiftedEnd <= 0) {
+            cue.startTime = 0;
+            cue.endTime = 0.001;
+          } else {
+            cue.startTime = Math.max(0, shiftedStart);
+            cue.endTime = Math.max(cue.startTime + 0.05, shiftedEnd);
+          }
         }
       }
     },
-    [videoRef]
+    [videoRef, activeSubtitleId]
   );
 
   useEffect(() => {
-    applySubtitleOffset(subtitleOffsetSec);
-  }, [subtitleOffsetSec, activeSubtitleId, applySubtitleOffset]);
+    applySubtitleOffset(subtitleOffsetSec, hlsStartOffset);
+    // Re-apply shortly after load in case the <track> finishes parsing asynchronously.
+    const t1 = window.setTimeout(() => applySubtitleOffset(subtitleOffsetSec, hlsStartOffset), 400);
+    const t2 = window.setTimeout(() => applySubtitleOffset(subtitleOffsetSec, hlsStartOffset), 1500);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [subtitleOffsetSec, hlsStartOffset, activeSubtitleId, applySubtitleOffset]);
 
   // Sync Engine loop accounting for HLS `-ss` start offset and restarting ffmpeg on out-of-window seeks.
   useEffect(() => {
