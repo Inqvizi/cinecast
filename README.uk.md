@@ -1,76 +1,85 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" width="72" height="72" alt="CineCast Logo" />
   <h1>CineCast</h1>
-  <p><strong>Локальний десктоп-хост для спільного перегляду фільмів та 60fps стріму екрана — без акаунтів, без хмари, працює в браузері.</strong></p>
-  <p>
-    <a href="https://github.com/Inqvizi/cinecast/releases/latest">
-      <img src="https://img.shields.io/github/v/release/Inqvizi/cinecast?style=flat-square&color=E5943C" alt="Останній реліз" />
-    </a>
-    <a href="https://github.com/Inqvizi/cinecast/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/Inqvizi/cinecast/ci.yml?style=flat-square&label=CI" alt="Статус CI" />
-    </a>
-    <a href="./LICENSE">
-      <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="Ліцензія MIT" />
-    </a>
-    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-informational?style=flat-square" alt="Windows" />
-    <img src="https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%20v2%20%7C%20React-222222?style=flat-square" alt="Стек" />
-  </p>
+  <p>Локальний десктоп-хост для спільного перегляду фільмів та стріму екрана 60 fps.<br />Стрім із власного ПК, перегляд у будь-якому браузері або десктоп-апці.</p>
   <p>
     <a href="./README.md">English</a> &nbsp;·&nbsp; <strong>Українська</strong>
   </p>
 </div>
 
----
+## Завантаження
 
-**CineCast** — безкоштовний open-source десктоп-застосунок (Tauri v2 + вбудований Axum-сервер), який дозволяє дивитися локальні фільми як у VLC або транслювати екран у `1080p / 1440p @ 60fps`, поки друзі підключаються за одним посиланням у браузері або десктоп-апці — залишаючи голосовий чат у Discord.
+| | x64 (Windows 10/11) |
+| --- | --- |
+| **Інсталятор** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
+| **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
+| **Експериментальний Rust-клієнт** | Прототип на чистому Rust (`egui` + вбудований `mpv --wid`) у [`crates/cinecast-desktop/`](./crates/cinecast-desktop) |
+
+Не впевнений, що качати друзям? Встановлювати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері або поставити десктоп-апку для автооновлень в 1 клік і зручного повного екрана.
+
+[Усі релізи](https://github.com/Inqvizi/cinecast/releases) · [Встановлення](#встановлення) · [Гарячі клавіші](#гарячі-клавіші) · [Збірка з вихідного коду](#збірка-з-вихідного-коду)
+
+> [!IMPORTANT]
+> **CineCast** публікується лише тут, на [GitHub Releases](https://github.com/Inqvizi/cinecast/releases) (або роздається напряму запущеним хостом через кнопку **Десктоп-апка** за адресою `/api/download/desktop`). Інші сайти не мають до мене жодного стосунку.
+>
+> Інсталятор збирається через GitHub Actions без платного EV-сертифіката підпису, тому **Windows SmartScreen** може показати попередження при першому запуску — натисни **«Детальніше» → «Виконати в будь-якому разі»**. CineCast ніколи не вимагає прав адміністратора для роботи.
+
+<br />
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <strong>&lt; 0.5 с</strong><br />
+      <sub>інспекція фільму через <code>ffprobe</code></sub><br />
+      <sub>без перекодування всього файлу на старті</sub>
+    </td>
+    <td align="center" width="25%">
+      <strong>~1–2 с</strong><br />
+      <sub>стрибок на будь-яку годину (<code>-ss</code>)</sub><br />
+      <sub>навіть у 3-годинному <code>.mkv</code></sub>
+    </td>
+    <td align="center" width="25%">
+      <strong>60 fps</strong><br />
+      <sub>WebRTC стрім екрана</sub><br />
+      <sub>1080p / 1440p · чистий стереозвук</sub>
+    </td>
+    <td align="center" width="25%">
+      <strong>0</strong><br />
+      <sub>акаунтів, реклами чи телеметрії</sub><br />
+      <sub>безкоштовно й open source (MIT)</sub>
+    </td>
+  </tr>
+</table>
 
 ## Чому CineCast
 
-- **Локально та приватно:** **0 акаунтів, 0 реклами, 0 телеметрії.** Фільми нікуди не заливаються — стрімінг іде прямо з твого ПК через LAN або тимчасовий Cloudflare Quick Tunnel.
-- **Миттєвий стрибок на будь-яку годину:** лінивий HLS із `ffmpeg` input seeking (`-ss` перед `-i`) — клікай на `02:30:00` або тисни `Ctrl+G`, і рендер стартує прямо з цієї секунди за ~1–2 с.
-- **Підтримка різних кодеків:** миттєвий `-c:v copy` для H.264; автопідбір GPU/CPU енкодера (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`) для HEVC / AV1 / VP9; транскод будь-якого аудіо (`DTS`, `AC-3`, `TrueHD`, `FLAC`, `Opus`) у стерео AAC на вимогу.
-- **Хмарні автооновлення:** вбудований `tauri-plugin-updater` перевіряє підписані релізи на GitHub Releases — друзі оновлюються в 1 клік без повторного пересилання інсталятора.
-- **Строгий темний UI:** графітова консоль (`#0B0C0E` / `#14161A`), один теплий бурштиновий акцент (`#E5943C`), моноширинні `tabular-nums` метрики, ≥95% відео, автоприховування панелей (`2.5с`), мови `EN / UA`.
+- **Файли не покидають твій ПК.** Фільми нікуди не заливаються. CineCast піднімає легкий вбудований Axum-сервер і роздає відео по LAN або через тимчасовий Cloudflare Quick Tunnel — голос залишається в Discord.
+- **Без очікування по 15 хвилин.** Лінивий HLS запускає `ffmpeg` лише коли це реально потрібно. H.264 ремукситься без втрат (`-c:v copy`); HEVC, AV1 та VP9 автоматично перекодовуються на GPU (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`).
+- **Миттєвий стрибок на `02:30:00`.** Клікай у будь-яке місце таймлайну або тисни `Ctrl+G`. CineCast зупиняє попередній `ffmpeg` і перезапускає його з input seeking (`-ss` перед `-i`), тож перехід на 2-гу годину займає ~1–2 секунди.
+- **Створено для живих кіновечорів.** Локальна гучність і mute (під баланс із Discord), локальний повний екран, незалежні аудіодоріжки та субтитри, а також серверне обмеження прав, щоб ніхто випадково не поставив паузу чи не перемкнув режим.
+- **Хмарні автооновлення.** Вбудований `tauri-plugin-updater` тихо перевіряє підписані релізи на GitHub Releases (`latest.json`). Друзі натискають **Оновити** — пересилати інсталятор щоразу більше не треба.
+- **Строгий темний UI без «AI slop».** Графітова консоль (`#0B0C0E` / `#14161A`), один теплий бурштиновий акцент (`#E5943C`), `IBM Plex Sans` + `JetBrains Mono` (`tabular-nums`), векторні іконки Lucide, ≥95% екрана під відео, `EN / UA`.
 
----
+Якщо CineCast став у пригоді для твоїх кіновечорів, ⭐ на GitHub допоможе іншим знайти проєкт.
 
 ## Скріншоти
 
-| Режим «Кіно» (Аудіо та субтитри) | Стрім екрана 60fps та HUD телеметрії |
+| Режим «Кіно» (Аудіо та субтитри) | Стрім екрана 60 fps та HUD телеметрії |
 | :---: | :---: |
 | ![CineCast Режим Кіно](docs/screenshots/cinema-mode.png) | ![CineCast Режим Екран](docs/screenshots/screen-share.png) |
 
 <p align="center"><sub>Прев'ю інтерфейсу режимів «Кіно» та «Екран».</sub></p>
 
----
+## Можливості
 
-## Завантаження та безпека
-
-Офіційні збірки для Windows поширюються **лише** через:
-- **[GitHub Releases](https://github.com/Inqvizi/cinecast/releases/latest)** (`CineCast_x.y.z_x64-setup.exe`)
-- Або напряму з запущеного CineCast хоста через кнопку **`Десктоп-аппка`** у верхній панелі (`/api/download/desktop`).
-
-> [!NOTE]
-> Інсталятор збирається через GitHub Actions без платного EV-сертифіката. Якщо Windows SmartScreen покаже попередження про невідомого видавця — натисни **«Детальніше» → «Виконати в будь-якому разі»**.
-
----
-
-## Два режими в одній кімнаті
-
-| Режим | Як працює |
-| --- | --- |
-| **Кіно** | Перетягування `.mkv` / `.mp4` / `.mov` / `.webm` (або системний вибір файлу). `ffprobe` зчитує потоки за `<0.5с`. Лінивий HLS запускає `ffmpeg` лише на вимогу: H.264 ремукситься без втрат (`-c:v copy`), а HEVC/AV1/VP9 автоматично перекодовується на GPU (`h264_nvenc`). Вбудовані субтитри витягуються в `.vtt`, зовнішні `.srt`/`.vtt` додає хост. Є `Ctrl+G` та автозапам'ятовування позиції (`localStorage`). |
-| **Екран** | `getDisplayMedia` у `1080p` / `1440p @ 60fps` із чистим звуком (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`). WebRTC P2P Mesh через WebSocket, пріоритет апаратного H.264, бітрейт `2–12 Mbps`, `contentHint` (`Рух` / `Деталізація`), Opus stereo SDP і живий HUD телеметрії `getStats()`. |
-
-### Розподіл прав
-
-| Рівень | Дії |
-| --- | --- |
-| **Лише хост (завжди)** | Перемикання `Кіно` ↔ `Екран`, відкриття файлів, завантаження `.srt`/`.vtt`, запуск/зупинка Cloudflare Tunnel, політика керування. |
-| **За перемикачем (`Лише хост` ↔ `Усі`)** | `Play` / `Pause` / `Seek` (перевіряється на сервері). |
-| **Завжди локально для кожного** | Гучність і `Mute`, повний екран (`F`), показ/ховання панелей (`2.5с`), аудіодоріжка, субтитри, розмір (`SM`/`MD`/`LG`) та зсув `±0.5s`, `HUD` (`H`), мова (`EN / UA`). |
-
----
+- **Режим «Кіно» (локальні файли):** перетягування `.mkv`, `.mp4`, `.mov`, `.webm` (або вибір файлу). `ffprobe` зчитує потоки за `< 0.5 с`. Транскодування будь-якого аудіо (`DTS`, `AC-3`, `TrueHD`, `FLAC`, `Opus`) у стерео AAC на вимогу.
+- **Стрім екрана 60 fps:** `getDisplayMedia` у `1080p` / `1440p @ 60 fps` із чистим звуком (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`). WebRTC P2P Mesh через WebSocket, пріоритет H.264, бітрейт `2–12 Mbps`, `contentHint` (`Рух` / `Деталізація`), Opus stereo SDP і живий HUD телеметрії `getStats()`.
+- **Субтитри й аудіодоріжки:** вбудовані текстові субтитри витягуються у `.vtt`; хост може завантажити зовнішні `.srt` / `.vtt`. Кожен глядач незалежно обирає доріжку, субтитри, розмір (`SM` / `MD` / `LG`) та зсув `±0.5 с`. Субтитри не збиваються після `-ss` стрибків.
+- **Перемотування як у VLC і автопродовження:** смуга буфера, прев'ю часу при наведенні, подвійний клік (`-10 с` / весь екран / `+10 с`), модалка `Ctrl+G` і збереження позиції в `localStorage` для кожного файлу.
+- **Доступ і права:** вхід за `?key=<token>` або 4-значним PIN. Перемикання режимів, відкриття файлів, завантаження `.srt` і керування тунелем — завжди лише у хоста. `Play` / `Pause` / `Seek` підпорядковуються перемикачу **Лише хост ↔ Усі** (перевіряється на сервері).
+- **Поділитися в 1 клік:** локальний LAN-лінк або тимчасовий `trycloudflare.com` Quick Tunnel прямо з верхньої панелі. При закритті всі процеси `ffmpeg` / `cloudflared` коректно завершуються, а тимчасові HLS-файли видаляються.
+- **Повна локальна незалежність:** гучність, Mute, повний екран (`F`), автоприховування верхньої/нижньої панелі (`2.5 с`), HUD (`H`) і мова (`EN / UA`) діють лише локально у кожного глядача.
+- **Експериментальний Rust-клієнт (`crates/cinecast-desktop`):** прототип окремого `eframe`/`egui` клієнта з вбудованим Win32 `mpv.exe --wid=<HWND>` для прямого відтворення без накладних витрат WebView2.
 
 ## Архітектура
 
@@ -84,9 +93,9 @@ flowchart LR
     UPD["GitHub Releases Updater\n(latest.json + minisign)"]
   end
 
-  subgraph Viewers["Друзі (браузер або десктоп-аппка)"]
+  subgraph Viewers["Друзі (браузер або десктоп-апка)"]
     WEB["Браузерний глядач\n(Той самий React-білд + hls.js)"]
-    APP["Десктоп-глядач\n(Вхід за лінком або PIN)"]
+    APP["Десктоп-глядач\n(Tauri або експериментальний egui+mpv)"]
   end
 
   UI <-->|"Tauri IPC"| AX
@@ -101,49 +110,97 @@ flowchart LR
   UI -.->|"Підписані автооновлення"| UPD
 ```
 
-### Синхронізація
-- Сервер зберігає авторитетний стан: `{ mode, isPlaying, mediaTime, serverTimestampMs, mediaRevision, hostOnlyControl }`.
-- Клієнт виконує 3 швидкі NTP-пінги при вході (та кожні 30 с).
-- Політика розсинхрону: `<0.3с` — ок (`1.0x`), `0.3–1.5с` — м'яка синхронізація (`0.95x` / `1.05x`), `>1.5с` — точний `seek`.
-- При закритті програми всі дочірні процеси (`ffmpeg`, `cloudflared`) зупиняються, а тимчасові HLS-директорії видаляються. На Windows консолі сховані (`CREATE_NO_WINDOW`).
+### Двигун синхронізації
 
----
+- Авторитетний стан сервера: `{ mode, isPlaying, mediaTime, serverTimestampMs, mediaRevision, hostOnlyControl }`.
+- NTP-зсув годинника: 3 швидкі `ping` / `pong` обміни при підключенні (мінімальний RTT, оновлення кожні 30 с).
+- Політика розсинхрону: `< 0.3 с` — синхронізовано (`1.0x`), `0.3–1.5 с` — м'яка корекція (`0.95x` / `1.05x`), `> 1.5 с` — точний `seek`.
+- Захист від луни (echo-loop guard) не дає синтетичним подіям перезавантаження `<video>` скидати час кімнати на `00:00`.
+
+## Встановлення
+
+- **Хост (Windows 10/11 x64):** завантаж [`CineCast_0.1.0_x64-setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) і запусти. Права адміністратора не потрібні.
+- **Що потрібно хосту:** [`ffmpeg` / `ffprobe`](https://ffmpeg.org/) у `PATH` (або змінні `CINECAST_FFMPEG` / `CINECAST_FFPROBE`) та опціонально [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) для публічного тунелю за межами LAN.
+- **Друзі (браузер):** просто відкривають посилання — ставити нічого не треба.
+- **Друзі (десктоп-апка):** качають із GitHub Releases або тиснуть **Десктоп-апка** у верхній панелі під час підключення до хоста.
+
+CineCast перевіряє підписані оновлення на GitHub Releases (`latest.json`) і встановлює їх лише після перевірки публічним ключем minisign.
 
 ## Гарячі клавіші
 
 | Клавіша | Дія |
 | --- | --- |
 | `Space` / `K` | Відтворити / Пауза (режим «Кіно») |
-| `←` / `→` | Перемотати `-5с` / `+5с` (`Shift`: `±30с`, `Ctrl`: `±60с`) |
-| `J` / `L` | Перемотати `-10с` / `+10с` |
+| `←` / `→` | Перемотати `-5 с` / `+5 с` (`Shift`: `±30 с`, `Ctrl`: `±60 с`) |
+| `J` / `L` | Перемотати `-10 с` / `+10 с` |
 | `Ctrl+G` | Перейти до точного часу (`1:45:00`, `ХХ:СС` або секунди) |
 | `↑` / `↓` | Локальна гучність `+5%` / `-5%` |
 | `M` | Mute / Unmute (локально) |
 | `F` | Повний екран (локально) |
 | `H` | Показати / приховати HUD телеметрії |
-| Подвійний клік | Зліва: `-10с` · По центру: Fullscreen · Справа: `+10с` |
+| Подвійний клік | Зліва: `-10 с` · По центру: Fullscreen · Справа: `+10 с` |
 
----
+## FAQ
 
-## Швидкий старт (для розробки)
+<details>
+<summary><strong>Чому Windows SmartScreen показує попередження?</strong></summary>
+<p>CineCast збирається через GitHub Actions без платного комерційного EV-сертифіката. Натисни <strong>«Детальніше» → «Виконати в будь-якому разі»</strong>. Весь вихідний код і логи збірок відкриті в цьому репозиторії.</p>
+</details>
 
-### Вимоги
-- **Node.js** `20+` та `npm`
-- **Rust** (`rustup`, stable toolchain із `clippy` і `rustfmt`)
-- **FFmpeg & FFprobe** у `PATH` (або `CINECAST_FFMPEG` / `CINECAST_FFPROBE`)
-- **cloudflared** у `PATH` (опціонально, для публічних тунелів; або `CINECAST_CLOUDFLARED`)
-- **Windows:** Visual Studio Build Tools (MSVC) + WebView2 Runtime
+<details>
+<summary><strong>Як підключаються друзі?</strong></summary>
+<p>В одній мережі Wi-Fi/LAN — через локальне посилання з верхньої панелі (якщо блокує фаєрвол, дозволь TCP-порт <code>38420</code>). Через інтернет — увімкни вбудований Cloudflare Quick Tunnel і отримай тимчасове посилання <code>https://*.trycloudflare.com/?key=...</code>.</p>
+</details>
+
+<details>
+<summary><strong>Чи зміна субтитрів або аудіо впливає на інших?</strong></summary>
+<p>Ні. Аудіодоріжка, субтитри, розмір шрифту, зсув, гучність, mute, повний екран, HUD та мова — на 100% локальні для кожного глядача.</p>
+</details>
+
+<details>
+<summary><strong>Немає звуку під час трансляції екрана?</strong></summary>
+<p>Перевір, що у вікні вибору екрана увімкнено <em>«Поділитися системним звуком»</em>. Власне прев'ю у хоста вимкнене навмисно проти луни.</p>
+</details>
+
+<details>
+<summary><strong>Що таке <code>crates/cinecast-desktop</code>?</strong></summary>
+<p>Це експериментальний клієнт на чистому Rust (<code>eframe</code>/<code>egui</code>), який вбудовує <code>mpv.exe --wid=&lt;HWND&gt;</code> прямо у вікно Win32 і працює за тим самим протоколом синхронізації <code>/ws</code>. Потребує встановленого <code>mpv.exe</code> (наприклад, <code>winget install shinchiro.mpv</code>).</p>
+</details>
+
+## Чого CineCast не робитиме
+
+- **Вимагати акаунтів, логінів або підписок.**
+- **Заливати твої фільми у сторонні хмари.**
+- **Містити рекламу, трекери чи телеметрію.**
+- **Замінювати Discord.** Голосовий чат залишається в Discord — CineCast робить тільки відео.
+- **Миготіти чорними вікнами консолі** при запуску `ffmpeg`, `ffprobe` чи `cloudflared` (усі процеси стартують із `CREATE_NO_WINDOW`).
+
+## Зворотний зв'язок
+
+Знайшов баг або є ідея? Відкрий issue на [GitHub Issues](https://github.com/Inqvizi/cinecast/issues). Вкажи версію CineCast, версію Windows і режим («Кіно» чи «Екран»).
+
+## Збірка з вихідного коду
+
+Вимоги: **Windows 10/11**, Visual Studio Build Tools (MSVC), **Rust** (`rustup` із `clippy` і `rustfmt`), **Node.js 20+**, **FFmpeg & FFprobe**, опціонально **cloudflared**.
 
 ```bash
 git clone https://github.com/Inqvizi/cinecast.git
 cd cinecast
 npm install
 
-# Запуск у режимі розробки
+# Запуск Tauri-застосунку в режимі розробки
 npm run tauri dev
 
 # Збірка Windows NSIS інсталятора
 npm run tauri build
+```
+
+### Прототип на чистому Rust (`egui` + `mpv`)
+
+```bash
+cd crates/cinecast-desktop
+cargo test
+cargo run --release
 ```
 
 ### Перевірки (CI-гейти)
@@ -160,22 +217,26 @@ cargo clippy -- -D warnings
 cargo test
 ```
 
----
+Дивись [AGENTS.md](./AGENTS.md) — архітектура, дизайн-токени, правила i18n та Git-воркфлоу.
 
-## Усунення несправностей
+## Приватність
 
-- **Друзі в LAN не можуть підключитись:** дозвольте `cinecast.exe` (або TCP-порт `38420`) у брандмауері Windows для приватних мереж.
-- **`ffmpeg not found` / `cloudflared not found`:** перевірте `ffmpeg -version`, `cloudflared --version` у терміналі або задайте `CINECAST_FFMPEG`, `CINECAST_FFPROBE`, `CINECAST_CLOUDFLARED`.
-- **Тунель зависає на `Запуск...`:** перевірте, чи VPN або фаєрвол не блокує вихідний HTTPS/QUIC.
-- **Немає звуку у Screen Share:** увімкніть *«Поділитися системним звуком»* у вікні захоплення. Прев'ю у хоста навмисно вимкнене проти луни.
-- **Експериментальний чистий Rust-клієнт:** прототип на `egui` + вбудованому `mpv --wid=<HWND>` лежить в окремій незмердженій гілці `exp/rust-desktop-libmpv` (`crates/cinecast-desktop/`).
+CineCast не збирає, не зберігає і не відправляє жодної телеметрії чи персональних даних. Мережа використовується лише для:
 
----
+1. Роздачі кімнати в LAN (або через Cloudflare Quick Tunnel, лише коли ти його вмикаєш).
+2. P2P-з'єднань WebRTC під час стріму екрана.
+3. Перевірки підписаних оновлень на GitHub Releases (`latest.json`).
 
-## Внесок та правила
+## Подяки
 
-Дивіться [AGENTS.md](./AGENTS.md) — архітектура, дизайн-токени, правила i18n та Git-воркфлоу.
+Створено за допомогою [Tauri v2](https://tauri.app/), [Axum](https://github.com/tokio-rs/axum), [Tokio](https://tokio.rs/), [FFmpeg](https://ffmpeg.org/), [hls.js](https://github.com/video-dev/hls.js/), [React](https://react.dev/), [Tailwind CSS v4](https://tailwindcss.com/), [Lucide](https://lucide.dev/), [egui](https://github.com/emilk/egui), [mpv](https://mpv.io/) та [cloudflared](https://github.com/cloudflare/cloudflared).
+
+## Назва
+
+**CineCast** — *Cine* для якісних домашніх кіновечорів, *Cast* для миттєвого стріму екрана у 60 fps прямо з твого ПК.
 
 ## Ліцензія
 
-Поширюється під ліцензією **[MIT License](./LICENSE)** © 2026 Oleksandr Firko (Inqvizi).
+Поширюється під ліцензією **[MIT License](./LICENSE)**.
+
+Copyright © 2026 Oleksandr Firko (Inqvizi).
