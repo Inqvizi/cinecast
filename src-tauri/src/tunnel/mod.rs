@@ -9,7 +9,10 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use crate::{error::AppError, process::ProcessRegistry};
+use crate::{
+    error::AppError,
+    process::{hide_console, ProcessRegistry},
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
@@ -52,7 +55,9 @@ impl TunnelManager {
         }
 
         let target = format!("http://127.0.0.1:{port}");
-        let mut child = Command::new(cloudflared_path)
+        let mut cmd = Command::new(cloudflared_path);
+        hide_console(&mut cmd);
+        let mut child = cmd
             .args(["tunnel", "--url", &target, "--no-autoupdate"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

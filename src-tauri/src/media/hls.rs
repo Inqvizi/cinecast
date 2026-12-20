@@ -19,7 +19,7 @@ use crate::{
         probe::{probe_media, MediaInfo, SubtitleTrackInfo},
         subtitles::{extract_embedded_subtitle, save_external_subtitle},
     },
-    process::ProcessRegistry,
+    process::{hide_console, ProcessRegistry},
 };
 
 static CACHED_H264_ENCODER: OnceCell<String> = OnceCell::const_new();
@@ -263,6 +263,7 @@ impl MediaSessionManager {
         let encoder = if transcode { detect_h264_encoder(ffmpeg_path).await } else { "copy" };
 
         let mut cmd = Command::new(ffmpeg_path);
+        hide_console(&mut cmd);
         cmd.arg("-y");
         if clamped_offset > 0.5 {
             cmd.args(["-ss", &format!("{clamped_offset:.3}")]);
@@ -642,7 +643,9 @@ async fn detect_h264_encoder(ffmpeg_path: &str) -> &'static str {
 }
 
 async fn probe_encoder(ffmpeg_path: &str, encoder: &str) -> bool {
-    let fut = Command::new(ffmpeg_path)
+    let mut cmd = Command::new(ffmpeg_path);
+    hide_console(&mut cmd);
+    let fut = cmd
         .args([
             "-hide_banner",
             "-loglevel",
@@ -681,6 +684,7 @@ async fn spawn_audio_track(
     let seg_pattern = audio_dir.join("seg_%05d.ts");
 
     let mut cmd = Command::new(ffmpeg_path);
+    hide_console(&mut cmd);
     cmd.arg("-y");
     if offset_sec > 0.5 {
         cmd.args(["-ss", &format!("{offset_sec:.3}")]);

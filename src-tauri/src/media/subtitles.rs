@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use tokio::process::Command;
 use tracing::{debug, warn};
 
-use crate::error::AppError;
+use crate::{error::AppError, process::hide_console};
 
 /// Converts SRT subtitle text into WebVTT format.
 pub fn srt_to_vtt(input: &str) -> String {
@@ -41,7 +41,9 @@ pub async fn extract_embedded_subtitle(
         std::fs::create_dir_all(parent)?;
     }
 
-    let status = Command::new(ffmpeg_path)
+    let mut cmd = Command::new(ffmpeg_path);
+    hide_console(&mut cmd);
+    let status = cmd
         .args(["-y", "-i"])
         .arg(media_path)
         .args(["-map", &format!("0:s:{subtitle_index}"), "-f", "webvtt"])
