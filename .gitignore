@@ -1,6 +1,7 @@
 node_modules/
 dist/
 src-tauri/target/
+crates/*/target/
 *.log
 .DS_Store
 Thumbs.db
