@@ -1,14 +1,17 @@
 [package]
 name = "cinecast-desktop"
-version = "0.1.0-exp"
+version = "0.2.0"
 edition = "2021"
-description = "Experimental pure-Rust egui + embedded mpv desktop client for CineCast"
+description = "Native GPUI + embedded mpv desktop client for CineCast (Arke-inspired UI)"
 
 [dependencies]
-eframe = "0.31"
-egui = "0.31"
+dirs = "6"
 futures-util = "0.3"
+gpui = { version = "0.3", default-features = false, features = ["font-kit", "windows-manifest"] }
+gpui_platform = "0.3"
+open = "5"
 raw-window-handle = "0.6"
+rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process", "macros"] }
@@ -16,4 +19,7 @@ tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
