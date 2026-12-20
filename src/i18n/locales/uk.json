@@ -21,7 +21,8 @@
     "everyoneControl": "Усі",
     "openFile": "Відкрити файл",
     "joinRoom": "Приєднатися",
-    "leaveRoom": "Вийти з кімнати"
+    "leaveRoom": "Вийти з кімнати",
+    "downloadApp": "Десктоп-аппка"
   },
   "join": {
     "title": "Приєднатися до кімнати",

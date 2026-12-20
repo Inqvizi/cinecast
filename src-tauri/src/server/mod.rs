@@ -4,12 +4,16 @@ pub mod room;
 pub mod ws;
 
 use axum::{
+    body::Body,
     extract::State,
-    http::HeaderMap,
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::Serialize;
+use tokio::fs::File;
+use tokio_util::io::ReaderStream;
 use tower_http::{
     cors::{Any, CorsLayer},
     services::{ServeDir, ServeFile},
@@ -17,8 +21,11 @@ use tower_http::{
 };
 
 use crate::{
-    config::BinaryAvailability, error::AppError, server::auth::require_host_header,
-    state::AppState, tunnel::TunnelStatus,
+    config::{resolve_desktop_installer, BinaryAvailability},
+    error::AppError,
+    server::auth::require_host_header,
+    state::AppState,
+    tunnel::TunnelStatus,
 };
 
 #[derive(Debug, Serialize)]
@@ -28,6 +35,7 @@ pub struct HealthResponse {
     pub version: &'static str,
     pub port: u16,
     pub binaries: BinaryAvailability,
+    pub desktop_installer_available: bool,
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -36,7 +44,37 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
         version: env!("CARGO_PKG_VERSION"),
         port: state.port(),
         binaries: state.config.binaries.clone(),
+        desktop_installer_available: resolve_desktop_installer().is_some(),
     })
+}
+
+async fn download_desktop_handler() -> Result<Response, AppError> {
+    let path = resolve_desktop_installer()
+        .ok_or_else(|| AppError::NotFound("desktop installer not built yet".into()))?;
+    stream_installer_file(&path).await
+}
+
+async fn stream_installer_file(path: &std::path::Path) -> Result<Response, AppError> {
+    let file = File::open(path)
+        .await
+        .map_err(|err| AppError::NotFound(format!("unable to open desktop installer: {err}")))?;
+    let len = file.metadata().await?.len();
+    let stream = ReaderStream::with_capacity(file, 64 * 1024);
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"CineCast-Setup.exe\"".to_string(),
+            ),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
 }
 
 async fn tunnel_status_handler(State(state): State<AppState>) -> Json<TunnelStatus> {
@@ -75,6 +113,7 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/health", get(health_handler))
+        .route("/api/download/desktop", get(download_desktop_handler))
         .route("/api/auth/verify", post(auth::verify_handler))
         .route("/api/media/info", get(media_routes::get_media_info))
         .route("/api/media/load", post(media_routes::load_media))
@@ -124,5 +163,25 @@ mod tests {
         assert_eq!(json["status"], "ok");
         assert_eq!(json["port"], 41234);
         assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+    }
+
+    #[tokio::test]
+    async fn streams_desktop_installer_with_attachment_header() {
+        let dir =
+            std::env::temp_dir().join(format!("cinecast-dl-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let file = dir.join("CineCast-Setup.exe");
+        std::fs::write(&file, b"MZfake-installer").expect("write fake exe");
+
+        let resp = stream_installer_file(&file).await.expect("stream installer");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"CineCast-Setup.exe\""
+        );
+        let bytes = resp.into_body().collect().await.expect("read body").to_bytes();
+        assert_eq!(&bytes[..], b"MZfake-installer");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
