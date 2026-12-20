@@ -17,8 +17,8 @@ export async function startScreenCapture(options: ScreenShareOptions): Promise<M
 
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: {
-      width: { ideal: width, max: width },
-      height: { ideal: height, max: height },
+      width: { ideal: width },
+      height: { ideal: height },
       frameRate: { ideal: 60, max: 60 },
     },
     audio: {
@@ -36,6 +36,34 @@ export async function startScreenCapture(options: ScreenShareOptions): Promise<M
   }
 
   return stream;
+}
+
+/**
+ * Prioritize H.264 video codecs so Chromium/WebView2 uses GPU hardware encoding
+ * (NVENC/QSV/AMF) instead of CPU-bound VP8/VP9 software encoding.
+ */
+export function preferH264Codec(pc: RTCPeerConnection): void {
+  if (typeof RTCRtpSender === 'undefined' || !RTCRtpSender.getCapabilities) {
+    return;
+  }
+  const caps = RTCRtpSender.getCapabilities('video');
+  if (!caps?.codecs?.length) {
+    return;
+  }
+  const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+  const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
+  if (h264.length === 0) {
+    return;
+  }
+  for (const transceiver of pc.getTransceivers()) {
+    if (transceiver.sender.track?.kind === 'video' && 'setCodecPreferences' in transceiver) {
+      try {
+        transceiver.setCodecPreferences([...h264, ...others]);
+      } catch {
+        // Ignore unsupported codec preference combinations.
+      }
+    }
+  }
 }
 
 /**
@@ -87,7 +115,7 @@ export async function applyVideoEncoding(
   pc: RTCPeerConnection,
   maxBitrateMbps: number
 ): Promise<void> {
-  const clampedBps = Math.round(Math.min(12, Math.max(8, maxBitrateMbps)) * 1_000_000);
+  const clampedBps = Math.round(Math.min(12, Math.max(2, maxBitrateMbps)) * 1_000_000);
   const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
   if (!sender) return;
 
@@ -97,6 +125,8 @@ export async function applyVideoEncoding(
   }
   params.encodings[0].maxBitrate = clampedBps;
   params.encodings[0].maxFramerate = 60;
+  params.encodings[0].priority = 'high';
+  params.encodings[0].networkPriority = 'high';
   params.degradationPreference = 'maintain-framerate';
 
   try {
@@ -175,6 +205,7 @@ export class WebRtcMeshManager {
       pc.addTrack(track, this.localStream);
     }
 
+    preferH264Codec(pc);
     await applyVideoEncoding(pc, this.maxBitrateMbps);
     const offer = await pc.createOffer();
     const tunedOffer: RTCSessionDescriptionInit = {

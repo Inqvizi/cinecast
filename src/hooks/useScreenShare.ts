@@ -28,7 +28,7 @@ export function useScreenShare({
 }: UseScreenShareOptions) {
   const [resolution, setResolution] = useState<ScreenResolution>('1080p');
   const [contentHint, setContentHint] = useState<ContentHint>('motion');
-  const [maxBitrateMbps, setMaxBitrateMbps] = useState<number>(10);
+  const [maxBitrateMbps, setMaxBitrateMbps] = useState<number>(6);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);

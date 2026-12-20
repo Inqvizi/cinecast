@@ -74,11 +74,11 @@ export function ScreenShareControls({
         </button>
       </div>
 
-      {/* Bitrate 8-12 Mbps */}
+      {/* Bitrate 2-12 Mbps */}
       <div className="flex items-center gap-1.5">
         <input
           type="range"
-          min={8}
+          min={2}
           max={12}
           step={0.5}
           value={maxBitrateMbps}
