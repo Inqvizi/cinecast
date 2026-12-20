@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0B0C0E;
+  --color-surface: #14161A;
+  --color-elevated: #1C1F26;
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-active: rgba(255, 255, 255, 0.16);
+  --color-text-primary: #EDEDEF;
+  --color-text-secondary: #9499A6;
+  --color-text-muted: #5E6472;
+  --color-accent: #E5943C;
+  --color-accent-hover: #F0A44E;
+  --color-status-ok: #22C55E;
+  --color-status-warn: #EAB308;
+  --color-status-error: #EF4444;
+
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --subtitle-font-size: 1.25rem;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-bg);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+}
+
+.font-metric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp custom range sliders */
+input[type='range'].cc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].cc-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+}
+
+input[type='range'].cc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  border: 1px solid #0B0C0E;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+input[type='range'].cc-slider:hover::-webkit-slider-thumb {
+  background: var(--color-accent-hover);
+  transform: scale(1.15);
+}
+
+input[type='range'].cc-slider:focus-visible {
+  outline: none;
+}
+
+input[type='range'].cc-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+/* Native video subtitle cue styling */
+video::cue {
+  background-color: rgba(11, 12, 14, 0.82);
+  color: #EDEDEF;
+  font-family: var(--font-sans);
+  font-size: var(--subtitle-font-size);
+  line-height: 1.35;
+}

@@ -1,0 +1,110 @@
+{
+  "app": {
+    "name": "CineCast",
+    "roleHost": "Host",
+    "roleViewer": "Viewer"
+  },
+  "mode": {
+    "cinema": "Cinema",
+    "screen": "Screen Share"
+  },
+  "topbar": {
+    "hud": "HUD",
+    "hudTooltip": "Toggle room and telemetry HUD",
+    "languageToggle": "Switch language",
+    "pinLabel": "PIN",
+    "copyLink": "Copy Link",
+    "linkCopied": "Room link copied",
+    "serverOnline": "Server ready",
+    "serverOffline": "Connecting",
+    "hostOnly": "Host only",
+    "everyoneControl": "Everyone",
+    "openFile": "Open file"
+  },
+  "stage": {
+    "idleCinemaTitle": "Drop a video file to start Cinema Mode",
+    "idleCinemaSubtitle": "Supports MKV and MP4 with lossless video remux and per-viewer audio/subtitle switching.",
+    "idleScreenTitle": "Start High-FPS Screen Share",
+    "idleScreenSubtitle": "Captures at 1080p or 1440p at 60fps with raw stereo audio for Discord voice balance.",
+    "openFileAction": "Select Media File",
+    "startShareAction": "Share Screen",
+    "stopShareAction": "Stop Sharing",
+    "dropOverlayTitle": "Drop media or subtitle file",
+    "dropOverlayHint": "Video (.mkv, .mp4) loads into the room; .srt attaches locally as subtitles.",
+    "waitingForHost": "Waiting for host to start playback or screen share"
+  },
+  "transport": {
+    "play": "Play",
+    "pause": "Pause",
+    "seek": "Seek timeline",
+    "mute": "Mute local audio",
+    "unmute": "Unmute local audio",
+    "volume": "Local volume",
+    "tracks": "Audio & Subtitles",
+    "fullscreen": "Toggle fullscreen",
+    "exitFullscreen": "Exit fullscreen",
+    "live": "LIVE",
+    "controlsLocked": "Playback controlled by host"
+  },
+  "tracks": {
+    "audioColumn": "Audio",
+    "subtitlesColumn": "Subtitles",
+    "noAudio": "No audio tracks",
+    "noSubtitles": "No subtitles loaded",
+    "subtitlesOff": "Off",
+    "uploadSrt": "Add .srt file",
+    "fontSize": "Size",
+    "offset": "Offset",
+    "resetOffset": "Reset",
+    "externalBadge": "EXT",
+    "embeddedBadge": "EMB"
+  },
+  "screen": {
+    "resolution": "Resolution",
+    "bitrate": "Max bitrate",
+    "contentHint": "Content hint",
+    "hintMotion": "Motion (60fps)",
+    "hintDetail": "Detail (text)"
+  },
+  "hud": {
+    "title": "Room Telemetry",
+    "participants": "Participants",
+    "stream": "Stream",
+    "drift": "Drift",
+    "ping": "Ping",
+    "statusSynced": "Synced",
+    "statusSoftSync": "Soft sync",
+    "statusBuffering": "Buffering",
+    "statusDrift": "Resyncing",
+    "emptyStream": "No active stream"
+  },
+  "auth": {
+    "title": "Enter Room PIN",
+    "subtitle": "Ask the host for the 4-digit PIN or open the invite link with its access key.",
+    "pinPlaceholder": "0000",
+    "nameLabel": "Display name",
+    "namePlaceholder": "Viewer",
+    "joinAction": "Join Room",
+    "invalidPin": "Invalid PIN or access key"
+  },
+  "tunnel": {
+    "start": "Start Tunnel",
+    "stop": "Stop Tunnel",
+    "starting": "Starting tunnel...",
+    "active": "Public link active",
+    "unavailable": "cloudflared not found"
+  },
+  "shortcuts": {
+    "playPause": "Play / Pause",
+    "seekBack": "Seek -5s",
+    "seekForward": "Seek +5s",
+    "mute": "Mute / Unmute",
+    "fullscreen": "Fullscreen",
+    "hud": "Toggle HUD"
+  },
+  "errors": {
+    "serverUnreachable": "Cannot reach CineCast server",
+    "unsupportedFile": "Unsupported file type",
+    "ffmpegMissing": "ffmpeg not found on system PATH"
+  }
+}

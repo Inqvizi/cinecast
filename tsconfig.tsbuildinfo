@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/playerstage.tsx","./src/components/topbar.tsx","./src/components/transportbar.tsx","./src/i18n/index.ts","./src/lib/env.ts"],"version":"5.9.3"}
