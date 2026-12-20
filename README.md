@@ -13,7 +13,7 @@
 | --- | --- |
 | **Installer** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 | **Browser viewer** | No install needed — open the host's invite link |
-| **Experimental Rust client** | Pure-Rust `egui` + embedded `mpv --wid` prototype in [`crates/cinecast-desktop/`](./crates/cinecast-desktop) |
+| **Experimental Rust client** | [cinecast-desktop-exp-x64.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/cinecast-desktop-exp-x64.exe) (`egui` + embedded `mpv --wid`, requires `mpv.exe`) |
 
 Not sure what your friends need? Only the **host** needs to install CineCast — friends can join straight from their browser, or install the desktop app for one-click updates and fullscreen comfort.
 
