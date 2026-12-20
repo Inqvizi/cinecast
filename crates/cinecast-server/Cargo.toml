@@ -1,0 +1,25 @@
+[package]
+name = "cinecast-server"
+version = "0.2.0"
+edition = "2021"
+description = "Shared Axum/Tokio room server, sync hub, lazy HLS, subtitles, and tunnel manager for CineCast"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.8"
+mime_guess = "2"
+regex = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

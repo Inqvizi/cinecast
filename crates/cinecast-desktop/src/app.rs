@@ -3,14 +3,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cinecast_server::tunnel::TunnelStatus;
 use gpui::{
-    div, prelude::*, px, Context, FocusHandle, IntoElement, KeyDownEvent, SharedString, Window,
-    WindowControlArea,
+    div, prelude::*, px, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent,
+    SharedString, Window, WindowControlArea,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{
     core::{
+        host::{HostCommand, HostController, HostEvent, HostInfo},
         i18n::I18n,
         mpv_ipc::{resolve_mpv_binary, MpvIpc, TrackKind},
         protocol::{
@@ -34,6 +36,7 @@ const STATUS_BAR_HEIGHT: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
+    Host,
     Rooms,
     People,
     Tracks,
@@ -80,6 +83,12 @@ pub struct CineCastApp {
 
     ws: Option<WsWorker>,
     ws_rx: Option<std_mpsc::Receiver<WsEvent>>,
+    host: Option<HostController>,
+    host_rx: Option<std_mpsc::Receiver<HostEvent>>,
+    host_info: Option<HostInfo>,
+    host_tunnel: TunnelStatus,
+    host_media_summary: Option<String>,
+    pending_host_media: Option<std::path::PathBuf>,
     mpv: MpvIpc,
     mpv_path: Option<String>,
     loaded_revision: u64,
@@ -129,7 +138,7 @@ impl CineCastApp {
             i18n,
             config,
             focus_handle: cx.focus_handle(),
-            sidebar_tab: SidebarTab::Rooms,
+            sidebar_tab: SidebarTab::Host,
             active_input: None,
             jump_modal_open: false,
             url_input: default_url,
@@ -151,6 +160,12 @@ impl CineCastApp {
             last_sync_status: SyncStatus::Synced,
             ws: None,
             ws_rx: None,
+            host: None,
+            host_rx: None,
+            host_info: None,
+            host_tunnel: TunnelStatus::Stopped,
+            host_media_summary: None,
+            pending_host_media: None,
             mpv: MpvIpc::new(),
             mpv_path,
             loaded_revision: 0,
@@ -209,7 +224,8 @@ impl CineCastApp {
         );
         self.config.save();
 
-        let (worker, rx) = WsWorker::spawn(parsed.ws_url(), parsed.key.clone(), pin, final_name);
+        let (worker, rx) =
+            WsWorker::spawn(parsed.ws_url(), parsed.key.clone(), pin, None, final_name);
         self.base_url = Some(parsed.base_url.clone());
         self.invite_url = Some(parsed.invite_url());
         self.ws = Some(worker);
@@ -275,7 +291,121 @@ impl CineCastApp {
         }
     }
 
+    fn start_hosting(&mut self, open_picker_after: bool) {
+        if self.host.is_none() {
+            let (controller, rx) = HostController::start();
+            self.host = Some(controller);
+            self.host_rx = Some(rx);
+            self.status_text = self
+                .t("Starting host server...", "Запуск сервера хоста...")
+                .to_string();
+        }
+        if open_picker_after {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Video", &["mkv", "mp4", "mov", "webm"])
+                .pick_file()
+            {
+                if let Some(host) = &self.host {
+                    if self.host_info.is_some() {
+                        host.send(HostCommand::LoadMedia { path });
+                    } else {
+                        self.pending_host_media = Some(path);
+                    }
+                }
+            }
+        }
+    }
+
+    fn stop_hosting(&mut self) {
+        self.disconnect();
+        if let Some(host) = self.host.take() {
+            host.shutdown();
+        }
+        self.host_rx = None;
+        self.host_info = None;
+        self.host_media_summary = None;
+        self.pending_host_media = None;
+        self.host_tunnel = TunnelStatus::Stopped;
+        self.status_text = self
+            .t("Host server stopped", "Сервер хоста зупинено")
+            .to_string();
+    }
+
+    fn open_host_movie_picker(&mut self) {
+        if self.host.is_none() {
+            self.start_hosting(true);
+            return;
+        }
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Video", &["mkv", "mp4", "mov", "webm"])
+            .pick_file()
+        {
+            if let Some(host) = &self.host {
+                host.send(HostCommand::LoadMedia { path });
+            }
+        }
+    }
+
     fn tick_workers(&mut self, parent_hwnd: Option<isize>) {
+        // Process embedded host server events first.
+        let mut host_events = Vec::new();
+        if let Some(rx) = &self.host_rx {
+            while let Ok(ev) = rx.try_recv() {
+                host_events.push(ev);
+            }
+        }
+        for ev in host_events {
+            match ev {
+                HostEvent::Started(info) => {
+                    let ws_url = info.local_ws_url();
+                    let base_url = format!("http://127.0.0.1:{}", info.port);
+                    let invite = info.primary_lan_url();
+                    let token = info.host_token.clone();
+                    let key = info.room_key.clone();
+                    let name = self.config.display_name.clone();
+                    self.host_info = Some(info);
+
+                    // Auto-connect this GPUI window to its own local server as HOST.
+                    let (worker, rx) = WsWorker::spawn(ws_url, Some(key), None, Some(token), name);
+                    self.base_url = Some(base_url);
+                    self.invite_url = Some(invite);
+                    self.ws = Some(worker);
+                    self.ws_rx = Some(rx);
+                    self.status_text = self
+                        .t("Hosting room locally", "Хостинг кімнати запущено")
+                        .to_string();
+
+                    if let Some(pending) = self.pending_host_media.take() {
+                        if let Some(host) = &self.host {
+                            host.send(HostCommand::LoadMedia { path: pending });
+                        }
+                    }
+                }
+                HostEvent::MediaLoaded {
+                    file_name,
+                    duration,
+                    video_codec,
+                    audio_tracks,
+                    sub_tracks,
+                } => {
+                    self.host_media_summary = Some(format!(
+                        "{video_codec} · {} · A:{audio_tracks} S:{sub_tracks}",
+                        format_timecode(duration)
+                    ));
+                    self.status_text = format!("Loaded: {file_name}");
+                }
+                HostEvent::Tunnel(status) => {
+                    self.host_tunnel = status;
+                }
+                HostEvent::Error(msg) => {
+                    self.status_text = msg;
+                }
+                HostEvent::Stopped => {
+                    self.host_info = None;
+                }
+            }
+        }
+
         let mut events = Vec::new();
         if let Some(rx) = &self.ws_rx {
             while let Ok(ev) = rx.try_recv() {
@@ -755,11 +885,12 @@ impl CineCastApp {
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = [
-            (SidebarTab::Rooms, self.t("Rooms", "Кімнати")),
+            (SidebarTab::Host, self.t("Host", "Хост")),
+            (SidebarTab::Rooms, self.t("Join", "Вхід")),
             (SidebarTab::People, self.t("People", "Люди")),
-            (SidebarTab::Tracks, self.t("Tracks", "Доріжки")),
+            (SidebarTab::Tracks, self.t("Tracks", "Дор.")),
             (SidebarTab::Stats, self.t("Stats", "Статс")),
-            (SidebarTab::Settings, self.t("Prefs", "Опції")),
+            (SidebarTab::Settings, self.t("Prefs", "Опц.")),
         ];
 
         let mut tab_row = div()
@@ -795,6 +926,7 @@ impl CineCastApp {
         }
 
         let body = match self.sidebar_tab {
+            SidebarTab::Host => self.render_host_tab(cx).into_any_element(),
             SidebarTab::Rooms => self.render_rooms_tab(cx).into_any_element(),
             SidebarTab::People => self.render_people_tab().into_any_element(),
             SidebarTab::Tracks => self.render_tracks_tab(cx).into_any_element(),
@@ -873,6 +1005,369 @@ impl CineCastApp {
                         cx.notify();
                     }))
                     .child(display),
+            )
+    }
+
+    fn render_host_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(info) = self.host_info.clone() else {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(c(TEXT_SECONDARY))
+                        .child(self.t(
+                            "Host a movie directly from this window. Desktop friends stream raw HTTP Range; browser friends get lazy HLS.",
+                            "Хостіть фільм прямо з цього вікна. Десктоп-друзі дивляться без транскоду, браузер — через лінивий HLS.",
+                        )),
+                )
+                .child(
+                    div()
+                        .id("host-open-start")
+                        .py(px(8.0))
+                        .rounded(px(4.0))
+                        .bg(c(ACCENT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(c(BG))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(ACCENT_HOVER)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.start_hosting(true);
+                            cx.notify();
+                        }))
+                        .child(self.t("Open Movie & Host...", "Відкрити фільм і хостити...")),
+                )
+                .child(
+                    div()
+                        .id("host-start-only")
+                        .py(px(6.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(c(BORDER_ACTIVE))
+                        .bg(c(ELEVATED))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(c(TEXT_PRIMARY))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(HOVER)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.start_hosting(false);
+                            cx.notify();
+                        }))
+                        .child(self.t("Start Room Server", "Запустити сервер кімнати")),
+                );
+        };
+
+        let lan_url = info.primary_lan_url();
+        let lan_url_copy = lan_url.clone();
+        let tunnel_active = matches!(self.host_tunnel, TunnelStatus::Active { .. });
+        let tunnel_url = match &self.host_tunnel {
+            TunnelStatus::Active { url } => Some(format!(
+                "{}/?key={}",
+                url.trim_end_matches('/'),
+                info.room_key
+            )),
+            _ => None,
+        };
+        let tunnel_copy = tunnel_url.clone();
+        let tunnel_btn_label = match &self.host_tunnel {
+            TunnelStatus::Active { .. } => self.t("Stop Tunnel", "Зупинити тунель"),
+            TunnelStatus::Starting => self.t("Starting...", "Запуск..."),
+            _ => self.t("Start Public Tunnel", "Публічний тунель"),
+        };
+        let host_only = self.room_state.host_only_control;
+        let media_summary = self.host_media_summary.clone().unwrap_or_else(|| {
+            self.t("No movie selected yet", "Фільм ще не вибрано")
+                .to_string()
+        });
+
+        let mut container = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(c(STATUS_OK)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(c(TEXT_PRIMARY))
+                                    .child(format!("Port :{}", info.port)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(c(BORDER_ACTIVE))
+                            .bg(c(BG))
+                            .text_xs()
+                            .text_color(c(ACCENT))
+                            .child(format!("PIN {}", info.room_pin)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("host-pick-movie")
+                    .py(px(7.0))
+                    .rounded(px(4.0))
+                    .bg(c(ACCENT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(BG))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(ACCENT_HOVER)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_host_movie_picker();
+                        cx.notify();
+                    }))
+                    .child(self.t("Open Movie...", "Відкрити фільм...")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .truncate()
+                    .child(media_summary),
+            )
+            .child(
+                div()
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(c(BORDER))
+                    .text_xs()
+                    .text_color(c(TEXT_MUTED))
+                    .child(self.t("LAN Invite Link", "Посилання LAN")),
+            )
+            .child(
+                div()
+                    .id("copy-lan")
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .bg(c(ELEVATED))
+                    .text_xs()
+                    .text_color(c(TEXT_PRIMARY))
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(ACCENT)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(lan_url_copy.clone()));
+                        this.status_text = this
+                            .t("Copied LAN link!", "LAN-лінк скопійовано!")
+                            .to_string();
+                        cx.notify();
+                    }))
+                    .child(self.t("Copy LAN Link", "Копіювати LAN-лінк")),
+            )
+            .child(
+                div()
+                    .id("toggle-tunnel")
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if tunnel_active {
+                        STATUS_OK
+                    } else {
+                        BORDER_ACTIVE
+                    }))
+                    .bg(c(ELEVATED))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(TEXT_PRIMARY))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(host) = &this.host {
+                            if matches!(this.host_tunnel, TunnelStatus::Active { .. }) {
+                                host.send(HostCommand::StopTunnel);
+                            } else {
+                                host.send(HostCommand::StartTunnel);
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .child(tunnel_btn_label),
+            );
+
+        if let Some(t_url) = tunnel_copy {
+            container = container.child(
+                div()
+                    .id("copy-tunnel")
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(ACCENT))
+                    .bg(c(ACCENT_SOFT))
+                    .text_xs()
+                    .text_color(c(ACCENT))
+                    .truncate()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(t_url.clone()));
+                        this.status_text = this
+                            .t("Copied Tunnel link!", "Лінк тунелю скопійовано!")
+                            .to_string();
+                        cx.notify();
+                    }))
+                    .child(self.t("Copy Tunnel Link", "Копіювати тунель-лінк")),
+            );
+        }
+
+        container
+            .child(
+                div()
+                    .id("toggle-host-only")
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .bg(c(ELEVATED))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(host) = &this.host {
+                            host.send(HostCommand::SetHostOnly(!host_only));
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Control Policy", "Хто керує")),
+                    )
+                    .child(
+                        div()
+                            .text_color(c(if host_only { ACCENT } else { STATUS_OK }))
+                            .child(if host_only {
+                                self.t("Host only", "Лише хост")
+                            } else {
+                                self.t("Everyone", "Усі")
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .id("mode-cinema")
+                            .flex_1()
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(c(if self.room_state.mode == RoomMode::Cinema {
+                                ACCENT
+                            } else {
+                                BORDER
+                            }))
+                            .bg(c(if self.room_state.mode == RoomMode::Cinema {
+                                ACCENT_SOFT
+                            } else {
+                                ELEVATED
+                            }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(c(if self.room_state.mode == RoomMode::Cinema {
+                                ACCENT
+                            } else {
+                                TEXT_SECONDARY
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(host) = &this.host {
+                                    host.send(HostCommand::SetMode(RoomMode::Cinema));
+                                }
+                                cx.notify();
+                            }))
+                            .child(self.t("Cinema", "Кіно")),
+                    )
+                    .child(
+                        div()
+                            .id("mode-screen")
+                            .flex_1()
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(c(if self.room_state.mode == RoomMode::Screen {
+                                ACCENT
+                            } else {
+                                BORDER
+                            }))
+                            .bg(c(if self.room_state.mode == RoomMode::Screen {
+                                ACCENT_SOFT
+                            } else {
+                                ELEVATED
+                            }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(c(if self.room_state.mode == RoomMode::Screen {
+                                ACCENT
+                            } else {
+                                TEXT_SECONDARY
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(host) = &this.host {
+                                    host.send(HostCommand::SetMode(RoomMode::Screen));
+                                }
+                                cx.notify();
+                            }))
+                            .child(self.t("Screen", "Екран")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("host-stop")
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(TEXT_MUTED))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c(STATUS_ERR)).border_color(c(STATUS_ERR)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stop_hosting();
+                        cx.notify();
+                    }))
+                    .child(self.t("Stop Host Server", "Зупинити хост")),
             )
     }
 
@@ -1819,6 +2314,15 @@ impl Render for CineCastApp {
             .child(middle)
             .child(self.render_transport(cx))
             .child(self.render_status_bar())
+    }
+}
+
+impl Drop for CineCastApp {
+    fn drop(&mut self) {
+        self.mpv.stop();
+        if let Some(host) = self.host.take() {
+            host.shutdown();
+        }
     }
 }
 
