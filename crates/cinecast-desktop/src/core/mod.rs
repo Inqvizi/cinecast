@@ -1,3 +1,4 @@
+pub mod host;
 pub mod i18n;
 pub mod mpv_ipc;
 pub mod protocol;

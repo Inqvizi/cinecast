@@ -83,6 +83,7 @@ impl WsWorker {
         ws_url: String,
         key: Option<String>,
         pin: Option<String>,
+        host_token: Option<String>,
         display_name: String,
     ) -> (Self, std_mpsc::Receiver<WsEvent>) {
         let (cmd_tx, mut cmd_rx) = tokio_mpsc::unbounded_channel::<WsCommand>();
@@ -108,6 +109,7 @@ impl WsWorker {
                     "type": "auth",
                     "key": key,
                     "pin": pin,
+                    "hostToken": host_token,
                     "displayName": display_name,
                 });
                 let _ = sink.send(Message::Text(auth.to_string().into())).await;
