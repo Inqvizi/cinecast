@@ -126,6 +126,14 @@
     "fullscreen": "Повний екран",
     "hud": "Показати HUD"
   },
+  "goTo": {
+    "title": "Перейти до часу",
+    "placeholder": "1:45:00",
+    "submit": "Перейти",
+    "cancel": "Скасувати",
+    "invalid": "Формат: ГГ:ХХ:СС, ХХ:СС або секунди",
+    "resumed": "Продовжено з {{time}}"
+  },
   "errors": {
     "serverUnreachable": "Немає зв'язку із сервером CineCast",
     "unsupportedFile": "Непідтримуваний тип файлу",

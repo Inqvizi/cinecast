@@ -8,6 +8,7 @@ interface ShortcutHandlers {
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onToggleHud: () => void;
+  onGoToTime?: () => void;
 }
 
 /**
@@ -32,6 +33,12 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers): void {
       }
 
       const step = e.ctrlKey || e.metaKey ? 60 : e.shiftKey ? 30 : 5;
+
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyG' && handlers.onGoToTime) {
+        e.preventDefault();
+        handlers.onGoToTime();
+        return;
+      }
 
       switch (e.code) {
         case 'Space':
