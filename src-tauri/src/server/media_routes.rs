@@ -118,8 +118,10 @@ pub async fn embedded_subtitle(
 
 pub async fn upload_subtitle(
     State(state): State<AppState>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Json<SubtitleTrackInfo>, AppError> {
+    require_host_header(&state.config, &headers)?;
     let mut file_name = "subtitle.srt".to_string();
     let mut content: Option<String> = None;
 
