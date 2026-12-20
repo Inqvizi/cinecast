@@ -43,7 +43,7 @@
       "endpoints": [
         "https://github.com/Inqvizi/cinecast/releases/latest/download/latest.json"
       ],
-      "pubkey": ""
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3RERCQTQwN0ExOTgwQkEKUldTNmdCbDZRTHJkcDJrOEJMNmxYWUREOWR2S2xZVitYcnRoWTJOZUhTdnlTS1FSQXJySXVpSngK"
     }
   }
 }
