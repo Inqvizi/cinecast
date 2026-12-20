@@ -126,6 +126,14 @@
     "fullscreen": "Fullscreen",
     "hud": "Toggle HUD"
   },
+  "goTo": {
+    "title": "Jump to Time",
+    "placeholder": "1:45:00",
+    "submit": "Jump",
+    "cancel": "Cancel",
+    "invalid": "Use HH:MM:SS, MM:SS, or seconds",
+    "resumed": "Resumed at {{time}}"
+  },
   "errors": {
     "serverUnreachable": "Cannot reach CineCast server",
     "unsupportedFile": "Unsupported file type",
