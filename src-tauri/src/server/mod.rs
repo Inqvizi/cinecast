@@ -1,4 +1,12 @@
-use axum::{extract::State, routing::get, Json, Router};
+pub mod auth;
+pub mod room;
+pub mod ws;
+
+use axum::{
+    extract::State,
+    routing::{get, post},
+    Json, Router,
+};
 use serde::Serialize;
 use tower_http::{
     cors::{Any, CorsLayer},
@@ -35,6 +43,8 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/health", get(health_handler))
+        .route("/api/auth/verify", post(auth::verify_handler))
+        .route("/ws", get(ws::ws_handler))
         .fallback_service(static_service)
         .layer(cors)
         .layer(TraceLayer::new_for_http())

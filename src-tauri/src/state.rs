@@ -8,12 +8,18 @@ use std::{
 
 use tokio_util::sync::CancellationToken;
 
-use crate::{config::ServerConfig, process::ProcessRegistry};
+use crate::{
+    config::ServerConfig,
+    process::ProcessRegistry,
+    server::{auth::SessionStore, room::RoomHub},
+};
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub processes: Arc<ProcessRegistry>,
+    pub room: Arc<RoomHub>,
+    pub sessions: Arc<SessionStore>,
     pub cancel: CancellationToken,
     pub bound_port: Arc<AtomicU16>,
     pub frontend_dir: PathBuf,
@@ -25,6 +31,8 @@ impl AppState {
         Self {
             config: Arc::new(config),
             processes: Arc::new(ProcessRegistry::new()),
+            room: Arc::new(RoomHub::new()),
+            sessions: Arc::new(SessionStore::new()),
             cancel: CancellationToken::new(),
             bound_port: Arc::new(AtomicU16::new(preferred)),
             frontend_dir,
