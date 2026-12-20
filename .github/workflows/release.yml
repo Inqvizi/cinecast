@@ -21,7 +21,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            crates/cinecast-desktop
       - run: npm ci
       - run: npm run check:i18n
       - run: npm run typecheck
@@ -37,3 +39,11 @@ jobs:
           releaseBody: See README.md for installation and usage details.
           releaseDraft: false
           prerelease: false
+      - name: Build and upload experimental pure-Rust desktop client
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path crates/cinecast-desktop/Cargo.toml
+          Copy-Item crates/cinecast-desktop/target/release/cinecast-desktop.exe cinecast-desktop-exp-x64.exe
+          gh release upload ${{ github.ref_name }} cinecast-desktop-exp-x64.exe --clobber
