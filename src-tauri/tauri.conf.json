@@ -41,7 +41,7 @@
       "active": true,
       "dialog": false,
       "endpoints": [
-        "https://github.com/OWNER/cinecast/releases/latest/download/latest.json"
+        "https://github.com/Inqvizi/cinecast/releases/latest/download/latest.json"
       ],
       "pubkey": ""
     }
