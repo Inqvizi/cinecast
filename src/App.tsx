@@ -48,9 +48,7 @@ export default function App() {
   const [hostBootstrap, setHostBootstrap] = useState<HostBootstrap | null>(null);
   const [remoteBaseUrl, setRemoteBaseUrl] = useState<string | null>(null);
   const [joinOpen, setJoinOpen] = useState(false);
-  const [mpvAvailable, setMpvAvailable] = useState(false);
   const [installerAvailable, setInstallerAvailable] = useState(false);
-  const [transport, setTransport] = useState<CinemaTransport>('hls');
 
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
     if (isTauriApp) return null;
@@ -110,9 +108,7 @@ export default function App() {
       })
       .then((health) => {
         if (!active || !health) return;
-        const hasMpv = Boolean(health.binaries?.mpv);
-        setMpvAvailable(hasMpv);
-        setTransport(hasMpv ? 'mpv' : 'hls');
+        setInstallerAvailable(Boolean(health.desktopInstallerAvailable));
       })
       .catch(() => {
         pushToast(t('errors.serverUnreachable'));
@@ -162,7 +158,7 @@ export default function App() {
   const isHost = !isRemoteViewer && (room.role === 'host' || isHostEnv);
   const canControl = isHost || !room.roomState.hostOnlyControl;
   const mode: RoomMode = room.roomState.mode;
-  const effectiveTransport: CinemaTransport = isTauriApp && mpvAvailable ? transport : 'hls';
+  const effectiveTransport: CinemaTransport = 'hls';
 
   const cinema = useCinemaPlayer({
     videoRef,
@@ -172,7 +168,7 @@ export default function App() {
     hostToken: hostBootstrap?.hostToken ?? null,
     roomState: room.roomState,
     clock: room.clock,
-    active: room.authenticated && mode === 'cinema' && effectiveTransport === 'hls',
+    active: room.authenticated && mode === 'cinema',
     onControl: (action, mediaTime) => {
       if (canControl) room.sendControl(action, mediaTime);
     },
@@ -181,7 +177,7 @@ export default function App() {
   });
 
   const mpv = useMpvPlayer({
-    active: room.authenticated && mode === 'cinema' && effectiveTransport === 'mpv',
+    active: false,
     serverPort,
     remoteBaseUrl,
     streamToken: room.streamToken,
@@ -210,13 +206,13 @@ export default function App() {
     subscribeSignals: room.subscribeSignals,
   });
 
-  const displayCurrentTime = effectiveTransport === 'mpv' ? mpv.currentTime : cinema.currentTime;
-  const displayDuration = effectiveTransport === 'mpv' ? mpv.duration : cinema.duration;
-  const displayStatus = effectiveTransport === 'mpv' ? mpv.localStatus : cinema.localStatus;
-  const displayDriftMs = effectiveTransport === 'mpv' ? mpv.localDriftMs : cinema.localDriftMs;
+  const displayCurrentTime = cinema.currentTime;
+  const displayDuration = cinema.duration;
+  const displayStatus = cinema.localStatus;
+  const displayDriftMs = cinema.localDriftMs;
 
   const activePlayback =
-    (mode === 'cinema' && room.roomState.isPlaying && effectiveTransport === 'hls') ||
+    (mode === 'cinema' && room.roomState.isPlaying) ||
     (mode === 'screen' && screen.activeStream !== null);
   const controlsVisible = useIdleControls(activePlayback, tracksOpen || shareOpen || joinOpen);
 
@@ -533,8 +529,8 @@ export default function App() {
         onOpenFile={isHostEnv ? () => void handleOpenFile() : undefined}
         onStartShare={isHost ? () => void screen.startSharing() : undefined}
         onJoinRoom={isTauriApp && !isRemoteViewer ? () => setJoinOpen(true) : undefined}
-        onReopenMpv={() => void mpv.reopen()}
-        onSwitchToHls={() => setTransport('hls')}
+        onReopenMpv={undefined}
+        onSwitchToHls={undefined}
         onStageClick={() => {
           setTracksOpen(false);
           setShareOpen(false);
@@ -590,13 +586,13 @@ export default function App() {
 
       <TransportBar
         mode={mode}
-        transport={effectiveTransport}
-        mpvAvailable={isTauriApp && mpvAvailable}
+        transport="hls"
+        mpvAvailable={false}
         isPlaying={room.roomState.isPlaying}
         canControl={canControl}
         currentTime={displayCurrentTime}
         duration={displayDuration}
-        bufferedEnd={effectiveTransport === 'mpv' ? displayDuration : cinema.bufferedEnd}
+        bufferedEnd={cinema.bufferedEnd}
         transcodeLabel={transcodeLabel}
         volume={volume}
         muted={muted}
@@ -618,7 +614,7 @@ export default function App() {
             />
           ) : undefined
         }
-        onTransportChange={setTransport}
+        onTransportChange={undefined}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
         onSkipRelative={handleSkipRelative}
