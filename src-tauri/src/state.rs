@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::ServerConfig,
+    media::MediaSessionManager,
     process::ProcessRegistry,
     server::{auth::SessionStore, room::RoomHub},
 };
@@ -20,6 +21,7 @@ pub struct AppState {
     pub processes: Arc<ProcessRegistry>,
     pub room: Arc<RoomHub>,
     pub sessions: Arc<SessionStore>,
+    pub media: Arc<MediaSessionManager>,
     pub cancel: CancellationToken,
     pub bound_port: Arc<AtomicU16>,
     pub frontend_dir: PathBuf,
@@ -33,6 +35,7 @@ impl AppState {
             processes: Arc::new(ProcessRegistry::new()),
             room: Arc::new(RoomHub::new()),
             sessions: Arc::new(SessionStore::new()),
+            media: Arc::new(MediaSessionManager::new()),
             cancel: CancellationToken::new(),
             bound_port: Arc::new(AtomicU16::new(preferred)),
             frontend_dir,

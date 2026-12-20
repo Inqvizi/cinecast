@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod config;
 pub mod error;
+pub mod media;
 pub mod process;
 pub mod server;
 pub mod state;
@@ -82,7 +83,12 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
-        .invoke_handler(tauri::generate_handler![commands::get_host_bootstrap])
+        .invoke_handler(tauri::generate_handler![
+            commands::get_host_bootstrap,
+            commands::pick_media_file,
+            commands::load_media_path,
+            commands::upload_local_subtitle,
+        ])
         .setup(move |app| {
             let main_window = app.get_webview_window("main");
             if let Some(window) = main_window {
