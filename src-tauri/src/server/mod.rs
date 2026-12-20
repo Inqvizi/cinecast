@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod media_routes;
 pub mod room;
 pub mod ws;
 
@@ -44,6 +45,14 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health_handler))
         .route("/api/auth/verify", post(auth::verify_handler))
+        .route("/api/media/info", get(media_routes::get_media_info))
+        .route("/api/media/load", post(media_routes::load_media))
+        .route("/hls/master.m3u8", get(media_routes::hls_master))
+        .route("/hls/video/{file}", get(media_routes::hls_video_file))
+        .route("/hls/audio/{track}/{file}", get(media_routes::hls_audio_file))
+        .route("/api/subtitles/embedded/{track}", get(media_routes::embedded_subtitle))
+        .route("/api/subtitles/upload", post(media_routes::upload_subtitle))
+        .route("/api/subtitles/external/{id}", get(media_routes::external_subtitle))
         .route("/ws", get(ws::ws_handler))
         .fallback_service(static_service)
         .layer(cors)

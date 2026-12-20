@@ -1,7 +1,13 @@
+use std::path::PathBuf;
+
 use serde::Serialize;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
-use crate::state::AppState;
+use crate::{
+    media::{MediaInfo, SubtitleTrackInfo},
+    state::AppState,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +29,67 @@ pub fn get_host_bootstrap(state: State<'_, AppState>) -> HostBootstrap {
         room_pin: state.config.room_pin.clone(),
         lan_urls: discover_lan_urls(port, &state.config.room_key),
     }
+}
+
+#[tauri::command]
+pub async fn pick_media_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().add_filter("Video", &["mkv", "mp4", "mov", "webm"]).pick_file(move |p| {
+        let _ = tx.send(p.map(|f| f.to_string()));
+    });
+    rx.await.map_err(|_| "dialog cancelled".to_string())
+}
+
+#[tauri::command]
+pub async fn load_media_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<MediaInfo, String> {
+    let ffmpeg = state
+        .config
+        .binaries
+        .ffmpeg
+        .as_deref()
+        .ok_or_else(|| "ffmpeg not found on PATH".to_string())?;
+    let ffprobe = state
+        .config
+        .binaries
+        .ffprobe
+        .as_deref()
+        .ok_or_else(|| "ffprobe not found on PATH".to_string())?;
+
+    let next_rev = state.room.snapshot().await.media_revision.saturating_add(1);
+    let info = state
+        .media
+        .load_file(
+            ffmpeg,
+            ffprobe,
+            &state.config.temp_dir,
+            &state.processes,
+            PathBuf::from(path),
+            next_rev,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    state.room.set_media_loaded(info.file_name.clone()).await;
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn upload_local_subtitle(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<SubtitleTrackInfo, String> {
+    let pb = PathBuf::from(&path);
+    let raw = tokio::fs::read_to_string(&pb).await.map_err(|e| e.to_string())?;
+    let is_vtt = path.to_lowercase().ends_with(".vtt");
+    let title = pb
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Subtitle".to_string());
+
+    state.media.add_external_subtitle(title, &raw, is_vtt).await.map_err(|e| e.to_string())
 }
 
 fn discover_lan_urls(port: u16, room_key: &str) -> Vec<String> {
