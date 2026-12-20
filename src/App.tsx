@@ -221,8 +221,13 @@ export default function App() {
       const form = new FormData();
       form.append('file', file);
       try {
+        const headers: Record<string, string> = {};
+        if (hostBootstrap?.hostToken) {
+          headers['x-host-token'] = hostBootstrap.hostToken;
+        }
         const res = await fetch(`${getApiBaseUrl(serverPort, remoteBaseUrl)}/api/subtitles/upload`, {
           method: 'POST',
+          headers,
           body: form,
         });
         if (res.ok) {
@@ -234,7 +239,7 @@ export default function App() {
         pushToast(t('errors.serverUnreachable'));
       }
     },
-    [serverPort, remoteBaseUrl, cinema, pushToast, t]
+    [serverPort, remoteBaseUrl, hostBootstrap, cinema, pushToast, t]
   );
 
   // Browser / desktop HTML5 drag-and-drop for external .srt/.vtt subtitles.
@@ -250,13 +255,12 @@ export default function App() {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragActive(false);
+    if (!isHostEnv) return;
     const file = e.dataTransfer.files[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.srt') || lower.endsWith('.vtt')) {
       void handleUploadSrt(file);
-    } else if (!isHostEnv) {
-      pushToast(t('errors.unsupportedFile'));
     }
   };
 
@@ -423,7 +427,6 @@ export default function App() {
         }}
         serverOnline={room.connected}
         isHost={isHost}
-        canControl={canControl}
         mediaTitle={room.roomState.mediaTitle}
         roomPin={isHostEnv ? (hostBootstrap?.roomPin ?? null) : null}
         tunnelActive={tunnelStatus.state === 'active'}
@@ -495,7 +498,7 @@ export default function App() {
       />
 
       <TrackPopover
-        open={tracksOpen && mode === 'cinema'}
+        open={tracksOpen && mode === 'cinema' && isHost}
         mediaInfo={cinema.mediaInfo}
         activeAudioTrack={cinema.activeAudioTrack}
         activeSubtitleId={cinema.activeSubtitleId}
