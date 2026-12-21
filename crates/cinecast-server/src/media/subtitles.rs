@@ -41,19 +41,37 @@ pub async fn extract_embedded_subtitle(
         std::fs::create_dir_all(parent)?;
     }
 
+    let tmp_path = output_path.with_extension(format!("vtt.tmp-{}", uuid::Uuid::new_v4().simple()));
     let mut cmd = Command::new(ffmpeg_path);
     hide_console(&mut cmd);
-    let status = cmd
-        .args(["-y", "-i"])
+    cmd.args(["-y", "-vn", "-an", "-dn", "-i"])
         .arg(media_path)
-        .args(["-map", &format!("0:s:{subtitle_index}"), "-f", "webvtt"])
-        .arg(output_path)
-        .kill_on_drop(true)
-        .status()
+        .args([
+            "-map",
+            &format!("0:s:{subtitle_index}"),
+            "-c:s",
+            "webvtt",
+            "-f",
+            "webvtt",
+        ])
+        .arg(&tmp_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(90), cmd.status())
         .await
-        .map_err(|err| AppError::Internal(format!("failed to run ffmpeg for subtitles: {err}")))?;
+        .map_err(|_| {
+            let _ = std::fs::remove_file(&tmp_path);
+            AppError::Internal("subtitle extraction timed out after 90s".into())
+        })?
+        .map_err(|err| {
+            let _ = std::fs::remove_file(&tmp_path);
+            AppError::Internal(format!("failed to run ffmpeg for subtitles: {err}"))
+        })?;
 
     if !status.success() {
+        let _ = std::fs::remove_file(&tmp_path);
         warn!(
             index = subtitle_index,
             "subtitle extraction exited non-zero"
@@ -61,6 +79,13 @@ pub async fn extract_embedded_subtitle(
         return Err(AppError::Internal(
             "failed to extract subtitle track".into(),
         ));
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, output_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(AppError::Internal(format!(
+            "failed to finalize extracted subtitle: {err}"
+        )));
     }
 
     debug!(index = subtitle_index, path = %output_path.display(), "extracted embedded subtitle");

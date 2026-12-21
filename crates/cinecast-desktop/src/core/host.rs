@@ -1,8 +1,13 @@
 use std::{path::PathBuf, sync::mpsc as std_mpsc};
 
 use cinecast_server::{
-    config::ServerConfig, discover_lan_urls, media::probe::MediaInfo, resolve_frontend_dir,
-    run_embedded_server, server::auth::AuthRole, shutdown_and_cleanup, state::AppState,
+    config::ServerConfig,
+    discover_lan_urls,
+    media::{probe::MediaInfo, ScreenStartOptions, ScreenStreamStatus},
+    resolve_frontend_dir, run_embedded_server,
+    server::auth::AuthRole,
+    shutdown_and_cleanup,
+    state::AppState,
     tunnel::TunnelStatus,
 };
 use tokio::sync::mpsc as tokio_mpsc;
@@ -36,6 +41,13 @@ pub enum HostCommand {
     LoadMedia { path: PathBuf },
     StartTunnel,
     StopTunnel,
+    StartScreen {
+        height: u32,
+        fps: u32,
+        bitrate_mbps: u32,
+        source: String,
+    },
+    StopScreen,
     SetHostOnly(bool),
     SetMode(RoomMode),
     Shutdown,
@@ -52,6 +64,7 @@ pub enum HostEvent {
         sub_tracks: usize,
     },
     Tunnel(TunnelStatus),
+    Screen(ScreenStreamStatus),
     Error(String),
     Stopped,
 }
@@ -91,87 +104,146 @@ impl HostController {
                 };
                 let _ = ev_tx.send(HostEvent::Started(info));
 
-                while let Some(cmd) = cmd_rx.recv().await {
-                    match cmd {
-                        HostCommand::LoadMedia { path } => {
-                            let Some(ffprobe) = state.config.binaries.ffprobe.as_deref() else {
-                                let _ = ev_tx.send(HostEvent::Error(
-                                    "ffprobe not found on PATH (set CINECAST_FFPROBE)".into(),
-                                ));
-                                continue;
-                            };
-                            let next_rev =
-                                state.room.snapshot().await.media_revision.saturating_add(1);
-                            match state
-                                .media
-                                .load_file(
-                                    ffprobe,
-                                    &state.config.temp_dir,
-                                    &state.processes,
-                                    path,
-                                    next_rev,
-                                )
-                                .await
-                            {
-                                Ok(MediaInfo {
-                                    file_name,
-                                    duration,
-                                    video,
-                                    audio_tracks,
-                                    subtitles,
-                                    ..
-                                }) => {
-                                    state.room.set_media_loaded(file_name.clone()).await;
-                                    let _ = ev_tx.send(HostEvent::MediaLoaded {
-                                        file_name,
-                                        duration,
-                                        video_codec: video.codec.to_uppercase(),
-                                        audio_tracks: audio_tracks.len(),
-                                        sub_tracks: subtitles.len(),
-                                    });
-                                }
-                                Err(err) => {
-                                    let _ = ev_tx.send(HostEvent::Error(err.to_string()));
-                                }
+                let mut tunnel_poll = tokio::time::interval(std::time::Duration::from_millis(500));
+                tunnel_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut last_tunnel_sig = format!("{:?}", state.tunnel.status().await);
+
+                loop {
+                    tokio::select! {
+                        _ = tunnel_poll.tick() => {
+                            let status = state.tunnel.status().await;
+                            let sig = format!("{status:?}");
+                            if sig != last_tunnel_sig {
+                                last_tunnel_sig = sig;
+                                let _ = ev_tx.send(HostEvent::Tunnel(status));
                             }
                         }
-                        HostCommand::StartTunnel => {
-                            let Some(cf) = state.config.binaries.cloudflared.as_deref() else {
-                                let _ = ev_tx.send(HostEvent::Tunnel(TunnelStatus::Error {
-                                    message:
-                                        "cloudflared not found on PATH (set CINECAST_CLOUDFLARED)"
-                                            .into(),
-                                }));
-                                continue;
+                        maybe_cmd = cmd_rx.recv() => {
+                            let Some(cmd) = maybe_cmd else {
+                                break;
                             };
-                            let _ = ev_tx.send(HostEvent::Tunnel(TunnelStatus::Starting));
-                            match state.tunnel.start(cf, state.port(), &state.processes).await {
-                                Ok(status) => {
+                            match cmd {
+                                HostCommand::LoadMedia { path } => {
+                                    let Some(ffprobe) = state.config.binaries.ffprobe.as_deref() else {
+                                        let _ = ev_tx.send(HostEvent::Error(
+                                            "ffprobe not found on PATH (set CINECAST_FFPROBE)".into(),
+                                        ));
+                                        continue;
+                                    };
+                                    let next_rev =
+                                        state.room.snapshot().await.media_revision.saturating_add(1);
+                                    match state
+                                        .media
+                                        .load_file(
+                                            ffprobe,
+                                            &state.config.temp_dir,
+                                            &state.processes,
+                                            path,
+                                            next_rev,
+                                        )
+                                        .await
+                                    {
+                                        Ok(MediaInfo {
+                                            file_name,
+                                            duration,
+                                            video,
+                                            audio_tracks,
+                                            subtitles,
+                                            ..
+                                        }) => {
+                                            state.room.set_media_loaded(file_name.clone()).await;
+                                            let _ = ev_tx.send(HostEvent::MediaLoaded {
+                                                file_name,
+                                                duration,
+                                                video_codec: video.codec.to_uppercase(),
+                                                audio_tracks: audio_tracks.len(),
+                                                sub_tracks: subtitles.len(),
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = ev_tx.send(HostEvent::Error(err.to_string()));
+                                        }
+                                    }
+                                }
+                                HostCommand::StartTunnel => {
+                                    let Some(cf) = state.config.binaries.cloudflared.as_deref() else {
+                                        let status = TunnelStatus::Error {
+                                            message: "cloudflared not found on PATH (set CINECAST_CLOUDFLARED)".into(),
+                                        };
+                                        last_tunnel_sig = format!("{status:?}");
+                                        let _ = ev_tx.send(HostEvent::Tunnel(status));
+                                        continue;
+                                    };
+                                    let _ = ev_tx.send(HostEvent::Tunnel(TunnelStatus::Starting));
+                                    match state.tunnel.start(cf, state.port(), &state.processes).await {
+                                        Ok(status) => {
+                                            last_tunnel_sig = format!("{status:?}");
+                                            let _ = ev_tx.send(HostEvent::Tunnel(status));
+                                        }
+                                        Err(err) => {
+                                            let status = TunnelStatus::Error {
+                                                message: err.to_string(),
+                                            };
+                                            last_tunnel_sig = format!("{status:?}");
+                                            let _ = ev_tx.send(HostEvent::Tunnel(status));
+                                        }
+                                    }
+                                }
+                                HostCommand::StopTunnel => {
+                                    let status = state.tunnel.stop(&state.processes).await;
+                                    last_tunnel_sig = format!("{status:?}");
                                     let _ = ev_tx.send(HostEvent::Tunnel(status));
                                 }
-                                Err(err) => {
-                                    let _ = ev_tx.send(HostEvent::Tunnel(TunnelStatus::Error {
-                                        message: err.to_string(),
-                                    }));
+                                HostCommand::StartScreen {
+                                    height,
+                                    fps,
+                                    bitrate_mbps,
+                                    source,
+                                } => {
+                                    let Some(ffmpeg) = state.config.binaries.ffmpeg.as_deref() else {
+                                        let _ = ev_tx.send(HostEvent::Error("ffmpeg not found on PATH".into()));
+                                        continue;
+                                    };
+                                    match state
+                                        .screen
+                                        .start(
+                                            ffmpeg,
+                                            &state.processes,
+                                            ScreenStartOptions {
+                                                height,
+                                                fps,
+                                                bitrate_mbps,
+                                                source,
+                                            },
+                                        )
+                                        .await
+                                    {
+                                        Ok(status) => {
+                                            let _ = ev_tx.send(HostEvent::Screen(status));
+                                        }
+                                        Err(err) => {
+                                            let _ = ev_tx.send(HostEvent::Error(err.to_string()));
+                                        }
+                                    }
+                                }
+                                HostCommand::StopScreen => {
+                                    let status = state.screen.stop(&state.processes).await;
+                                    let _ = ev_tx.send(HostEvent::Screen(status));
+                                }
+                                HostCommand::SetHostOnly(host_only) => {
+                                    let _ = state.room.set_host_only(AuthRole::Host, host_only).await;
+                                }
+                                HostCommand::SetMode(mode) => {
+                                    let server_mode = match mode {
+                                        RoomMode::Cinema => cinecast_server::server::room::RoomMode::Cinema,
+                                        RoomMode::Screen => cinecast_server::server::room::RoomMode::Screen,
+                                    };
+                                    let _ = state.room.set_mode(AuthRole::Host, server_mode).await;
+                                }
+                                HostCommand::Shutdown => {
+                                    break;
                                 }
                             }
-                        }
-                        HostCommand::StopTunnel => {
-                            let status = state.tunnel.stop(&state.processes).await;
-                            let _ = ev_tx.send(HostEvent::Tunnel(status));
-                        }
-                        HostCommand::SetHostOnly(host_only) => {
-                            let _ = state.room.set_host_only(AuthRole::Host, host_only).await;
-                        }
-                        HostCommand::SetMode(mode) => {
-                            let server_mode = match mode {
-                                RoomMode::Cinema => cinecast_server::server::room::RoomMode::Cinema,
-                                RoomMode::Screen => cinecast_server::server::room::RoomMode::Screen,
-                            };
-                            let _ = state.room.set_mode(AuthRole::Host, server_mode).await;
-                        }
-                        HostCommand::Shutdown => {
-                            break;
                         }
                     }
                 }
@@ -198,4 +270,52 @@ impl Drop for HostController {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Enumerates visible top-level window titles for native Screen Share window selection.
+#[cfg(windows)]
+pub fn list_open_windows() -> Vec<String> {
+    use windows_sys::Win32::{
+        Foundation::{BOOL, HWND, LPARAM},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible},
+    };
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+        if copied > 0 {
+            let title = String::from_utf16_lossy(&buf[..copied as usize]).trim().to_string();
+            if !title.is_empty()
+                && title != "Program Manager"
+                && title != "Windows Input Experience"
+                && title != "Settings"
+            {
+                let out = &mut *(lparam as *mut Vec<String>);
+                if !out.contains(&title) {
+                    out.push(title);
+                }
+            }
+        }
+        1
+    }
+
+    let mut titles: Vec<String> = Vec::new();
+    unsafe {
+        EnumWindows(Some(enum_cb), &mut titles as *mut Vec<String> as LPARAM);
+    }
+    titles.sort();
+    titles.truncate(20);
+    titles
+}
+
+#[cfg(not(windows))]
+pub fn list_open_windows() -> Vec<String> {
+    Vec::new()
 }

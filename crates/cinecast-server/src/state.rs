@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::ServerConfig,
-    media::MediaSessionManager,
+    media::{MediaSessionManager, ScreenStreamManager},
     process::ProcessRegistry,
     server::{auth::SessionStore, room::RoomHub},
     tunnel::TunnelManager,
@@ -23,6 +23,7 @@ pub struct AppState {
     pub room: Arc<RoomHub>,
     pub sessions: Arc<SessionStore>,
     pub media: Arc<MediaSessionManager>,
+    pub screen: Arc<ScreenStreamManager>,
     pub tunnel: Arc<TunnelManager>,
     pub cancel: CancellationToken,
     pub bound_port: Arc<AtomicU16>,
@@ -38,6 +39,7 @@ impl AppState {
             room: Arc::new(RoomHub::new()),
             sessions: Arc::new(SessionStore::new()),
             media: Arc::new(MediaSessionManager::new()),
+            screen: Arc::new(ScreenStreamManager::new()),
             tunnel: Arc::new(TunnelManager::new()),
             cancel: CancellationToken::new(),
             bound_port: Arc::new(AtomicU16::new(preferred)),

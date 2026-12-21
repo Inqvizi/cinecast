@@ -26,12 +26,13 @@ pub enum AuthRole {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum SyncStatus {
     #[default]
     Synced,
+    SoftSync,
     Buffering,
-    Drifting,
+    Drift,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +78,9 @@ pub struct RoomState {
     #[serde(default)]
     pub host_only_control: bool,
     #[serde(default)]
-    pub active_sharer_peer_id: Option<String>,
+    pub screen_share_active: bool,
+    #[serde(default)]
+    pub screen_host_peer_id: Option<String>,
 }
 
 impl RoomState {
@@ -171,7 +174,8 @@ pub fn format_timecode(seconds: f64) -> String {
     }
 }
 
-/// Parses `HH:MM:SS`, `MM:SS`, or raw seconds (`90` / `90.5`) for the Ctrl+G jump dialog.
+/// Parses `HH:MM:SS`, `MM:SS`, or raw seconds (`90` / `90.5`).
+#[allow(dead_code)]
 pub fn parse_timestamp_input(raw: &str) -> Option<f64> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

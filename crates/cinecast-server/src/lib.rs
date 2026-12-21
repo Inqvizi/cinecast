@@ -35,10 +35,31 @@ pub fn resolve_frontend_dir() -> PathBuf {
         }
     }
 
-    for candidate in ["dist", "../dist", "../../dist"] {
+    for candidate in [
+        "dist",
+        "../dist",
+        "../../dist",
+        "../../../dist",
+        "../../../../dist",
+    ] {
         let p = PathBuf::from(candidate);
-        if p.is_dir() {
+        if p.join("index.html").is_file() {
             return p;
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..5 {
+            if let Some(d) = dir {
+                let candidate = d.join("dist");
+                if candidate.join("index.html").is_file() {
+                    return candidate;
+                }
+                dir = d.parent();
+            } else {
+                break;
+            }
         }
     }
 

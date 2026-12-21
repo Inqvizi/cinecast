@@ -77,13 +77,15 @@ impl TunnelManager {
                 let mut lines = BufReader::new(stderr_pipe).lines();
                 let mut found = false;
                 while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(url) = extract_tunnel_url(&line) {
-                        info!(url = %url, "cloudflared quick tunnel active");
-                        let mut guard = manager.status.write().await;
-                        *guard = TunnelStatus::Active { url };
-                        found = true;
-                        break;
+                    if !found {
+                        if let Some(url) = extract_tunnel_url(&line) {
+                            info!(url = %url, "cloudflared quick tunnel active");
+                            let mut guard = manager.status.write().await;
+                            *guard = TunnelStatus::Active { url };
+                            found = true;
+                        }
                     }
+                    // Keep draining stderr until EOF so cloudflared doesn't hit BrokenPipe.
                 }
                 if !found {
                     let mut guard = manager.status.write().await;

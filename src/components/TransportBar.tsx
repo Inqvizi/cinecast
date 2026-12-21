@@ -159,9 +159,9 @@ export function TransportBar({
           )}
 
           {/* Track background */}
-          <div className="relative w-full h-1 group-hover:h-1.5 transition-all rounded-sm bg-white/12 overflow-hidden">
+          <div className="relative w-full h-1.5 group-hover:h-2 transition-all rounded-sm bg-white/24 overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0 bg-white/22"
+              className="absolute inset-y-0 left-0 bg-white/38"
               style={{ width: `${bufferedPct}%` }}
             />
             <div
@@ -172,8 +172,8 @@ export function TransportBar({
 
           {/* Scrubber thumb */}
           <div
-            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-bg transition-opacity pointer-events-none ${
-              dragging ? 'opacity-100 scale-110' : 'opacity-0 group-hover:opacity-100'
+            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-accent border border-bg transition-opacity pointer-events-none ${
+              dragging ? 'opacity-100 scale-110' : 'opacity-80 group-hover:opacity-100'
             }`}
             style={{ left: `${playedPct}%` }}
           />
@@ -306,9 +306,10 @@ export function TransportBar({
               value={effectiveVolume}
               onChange={(e) => onVolumeChange(Number(e.target.value))}
               aria-label={t('transport.volume')}
-              className="cc-slider w-20"
+              className="cc-slider w-24"
+              style={{ '--slider-pct': `${Math.round(effectiveVolume * 100)}%` } as React.CSSProperties}
             />
-            <span className="font-metric text-[11px] text-text-muted w-8 text-right">
+            <span className="font-metric text-[11px] text-text-secondary w-9 text-right">
               {Math.round(effectiveVolume * 100)}%
             </span>
           </div>

@@ -27,8 +27,8 @@ impl Lang {
 
     pub fn code(&self) -> &'static str {
         match self {
-            Self::En => "EN",
-            Self::Uk => "UA",
+            Self::En => "EN / UA",
+            Self::Uk => "UA / EN",
         }
     }
 

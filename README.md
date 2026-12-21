@@ -11,11 +11,11 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Installer** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
+| **Native GPUI Desktop (Recommended)** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.0/CineCast-GPUI-Win64.zip) (`~62 MB RAM`, `libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
-| **Experimental Rust client** | [cinecast-desktop-exp-x64.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/cinecast-desktop-exp-x64.exe) (`egui` + embedded `mpv --wid`, requires `mpv.exe`) |
+| **Legacy Tauri v2 Installer** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 
-Not sure what your friends need? Only the **host** needs to install CineCast — friends can join straight from their browser, or install the desktop app for one-click updates and fullscreen comfort.
+Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
 
 [All releases](https://github.com/Inqvizi/cinecast/releases) · [Install](#install) · [Keyboard shortcuts](#keyboard-shortcuts) · [Building from source](#building-from-source)
 
@@ -29,19 +29,19 @@ Not sure what your friends need? Only the **host** needs to install CineCast —
 <table>
   <tr>
     <td align="center" width="25%">
-      <strong>&lt; 0.5 s</strong><br />
-      <sub>to inspect a movie with <code>ffprobe</code></sub><br />
-      <sub>no upfront full-file transcode</sub>
+      <strong>~62 MB</strong><br />
+      <sub>native GPUI desktop RAM</sub><br />
+      <sub>DirectX 11 + embedded <code>libmpv-2.dll</code></sub>
     </td>
     <td align="center" width="25%">
-      <strong>~1–2 s</strong><br />
-      <sub>to jump to any hour (<code>-ss</code>)</sub><br />
-      <sub>even in a 3+ hour <code>.mkv</code></sub>
+      <strong>0 B SSD</strong><br />
+      <sub>native Screen Share writes</sub><br />
+      <sub>in-RAM MPEG-TS · ~0.3–0.6 s latency</sub>
     </td>
     <td align="center" width="25%">
       <strong>60 fps</strong><br />
-      <sub>WebRTC screen share</sub><br />
-      <sub>1080p / 1440p · raw stereo audio</sub>
+      <sub>DXGI <code>ddagrab</code> &amp; WebRTC</sub><br />
+      <sub>720p / 1080p / 1440p · window picker</sub>
     </td>
     <td align="center" width="25%">
       <strong>0</strong><br />
@@ -79,7 +79,7 @@ If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people 
 - **Access Control & Permissions:** Rooms require `?key=<token>` or a 4-digit PIN. Mode switching, file opening, `.srt` uploads, and tunnel control are always host-only. `Play` / `Pause` / `Seek` follow the host's **Host only ↔ Everyone** toggle (enforced server-side).
 - **One-Click Sharing:** Copy a LAN link or spin up a temporary `trycloudflare.com` Quick Tunnel from the top bar. Closing CineCast terminates all spawned `ffmpeg` / `cloudflared` processes and deletes temporary HLS directories.
 - **Per-Viewer Independence:** Volume, Mute, Fullscreen (`F`), auto-hiding top/bottom bars (`2.5 s` idle), Telemetry HUD (`H`), and language (`EN / UA`) are strictly local to each viewer.
-- **Pure-Rust Desktop Prototype (`crates/cinecast-desktop`):** An experimental standalone `eframe`/`egui` client with embedded Win32 `mpv.exe --wid=<HWND>` for direct local playback without WebView2 transcoding overhead.
+- **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~62 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), and a **zero-SSD in-RAM MPEG-TS** live stream (`~0.3–0.6 s` latency) with a clean `LIVE` bar.
 
 ## Architecture
 

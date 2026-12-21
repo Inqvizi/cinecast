@@ -11,6 +11,7 @@ interface PlayerStageProps {
   mediaInfo: MediaInfo | null;
   mpvRunning: boolean;
   screenStream: MediaStream | null;
+  nativeScreenActive?: boolean;
   activeSubtitle: SubtitleTrackInfo | null;
   subtitleUrl: string | null;
   volume: number;
@@ -22,6 +23,7 @@ interface PlayerStageProps {
   onJoinRoom?: () => void;
   onReopenMpv?: () => void;
   onSwitchToHls?: () => void;
+  onSubtitleLoad?: () => void;
   onStageClick?: () => void;
   onDoubleClickZone?: (zone: 'left' | 'center' | 'right') => void;
 }
@@ -34,6 +36,7 @@ export function PlayerStage({
   mediaInfo,
   mpvRunning,
   screenStream,
+  nativeScreenActive,
   activeSubtitle,
   subtitleUrl,
   volume,
@@ -45,11 +48,13 @@ export function PlayerStage({
   onJoinRoom,
   onReopenMpv,
   onSwitchToHls,
+  onSubtitleLoad,
   onStageClick,
   onDoubleClickZone,
 }: PlayerStageProps) {
   const { t } = useTranslation();
   const clickTimerRef = useRef<number | null>(null);
+  const trackRef = useRef<HTMLTrackElement | null>(null);
 
   // Attach MediaStream in Screen Share mode.
   useEffect(() => {
@@ -109,25 +114,30 @@ export function PlayerStage({
     onDoubleClickZone?.(zone);
   };
 
-  // Ensure the active <track> is explicitly switched to 'showing' so browsers render cues.
+  // Ensure only the active <track> element is switched to 'showing' so browsers render cues
+  // and duplicate track titles (e.g. multiple "Full" tracks) never collide.
   useEffect(() => {
     const video = videoRef.current;
     if (!video || mode !== 'cinema') return;
     const syncTrackModes = () => {
+      const targetTrack = trackRef.current?.track ?? null;
       for (let i = 0; i < video.textTracks.length; i++) {
         const tr = video.textTracks[i];
-        tr.mode = activeSubtitle && tr.label === activeSubtitle.title ? 'showing' : 'disabled';
+        tr.mode = activeSubtitle && targetTrack && tr === targetTrack ? 'showing' : 'disabled';
       }
     };
     syncTrackModes();
-    const timer = window.setTimeout(syncTrackModes, 250);
-    return () => window.clearTimeout(timer);
+    const onAddTrack = () => syncTrackModes();
+    video.textTracks.addEventListener('addtrack', onAddTrack);
+    return () => {
+      video.textTracks.removeEventListener('addtrack', onAddTrack);
+    };
   }, [mode, activeSubtitle, subtitleUrl, videoRef]);
 
   const showMpvPanel = mode === 'cinema' && hasMedia && transport === 'mpv';
   const showVideo =
     (mode === 'cinema' && hasMedia && transport === 'hls') ||
-    (mode === 'screen' && screenStream !== null);
+    (mode === 'screen' && (screenStream !== null || Boolean(nativeScreenActive)));
 
   return (
     <main className="relative w-full h-full bg-bg flex items-center justify-center overflow-hidden">
@@ -141,12 +151,24 @@ export function PlayerStage({
       >
         {mode === 'cinema' && activeSubtitle && subtitleUrl && (
           <track
+            ref={trackRef}
             key={activeSubtitle.id}
             kind="subtitles"
             src={subtitleUrl}
             srcLang={activeSubtitle.language}
             label={activeSubtitle.title}
             default
+            onLoad={() => {
+              const video = videoRef.current;
+              const targetTrack = trackRef.current?.track ?? null;
+              if (video && targetTrack) {
+                for (let i = 0; i < video.textTracks.length; i++) {
+                  const tr = video.textTracks[i];
+                  tr.mode = tr === targetTrack ? 'showing' : 'disabled';
+                }
+              }
+              onSubtitleLoad?.();
+            }}
           />
         )}
       </video>

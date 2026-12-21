@@ -84,7 +84,12 @@ export function ScreenShareControls({
           value={maxBitrateMbps}
           onChange={(e) => onBitrateChange(Number(e.target.value))}
           aria-label={t('screen.bitrate')}
-          className="cc-slider w-20"
+          className="cc-slider w-24"
+          style={
+            {
+              '--slider-pct': `${Math.round(((maxBitrateMbps - 2) / 10) * 100)}%`,
+            } as React.CSSProperties
+          }
         />
         <span className="font-metric text-[11px] text-text-secondary w-16">
           {maxBitrateMbps.toFixed(1)} Mbps

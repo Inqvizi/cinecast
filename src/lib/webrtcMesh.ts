@@ -9,26 +9,48 @@ export interface ScreenShareOptions {
   maxBitrateMbps: number; // 8 - 12 Mbps
 }
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
 
 export async function startScreenCapture(options: ScreenShareOptions): Promise<MediaStream> {
   const height = options.resolution === '1440p' ? 1440 : 1080;
   const width = options.resolution === '1440p' ? 2560 : 1920;
 
-  const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: {
-      width: { ideal: width },
-      height: { ideal: height },
-      frameRate: { ideal: 60, max: 60 },
-    },
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: 2,
-      sampleRate: 48000,
-    },
-  });
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        width: { ideal: width },
+        height: { ideal: height },
+        frameRate: { ideal: 60, max: 60 },
+      },
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: 2,
+        sampleRate: 48000,
+      },
+    });
+  } catch (err) {
+    // Fallback for browsers (e.g. Firefox or specific window capture sources) that reject
+    // strict audio constraints while still supporting screen sharing.
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'AbortError') {
+      throw err;
+    }
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        width: { ideal: width },
+        height: { ideal: height },
+        frameRate: { ideal: 60 },
+      },
+      audio: true,
+    });
+  }
 
   const videoTrack = stream.getVideoTracks()[0];
   if (videoTrack && 'contentHint' in videoTrack) {
@@ -149,6 +171,7 @@ export interface MeshCallbacks {
  */
 export class WebRtcMeshManager {
   private peers = new Map<string, RTCPeerConnection>();
+  private pendingIce = new Map<string, RTCIceCandidateInit[]>();
   private localStream: MediaStream | null = null;
   private maxBitrateMbps = 10;
   private statsTimer: number | null = null;
@@ -234,6 +257,7 @@ export class WebRtcMeshManager {
     };
 
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.flushPendingIce(fromPeerId, pc);
     const answer = await pc.createAnswer();
     const tunedAnswer: RTCSessionDescriptionInit = {
       type: answer.type,
@@ -252,16 +276,35 @@ export class WebRtcMeshManager {
     const pc = this.peers.get(fromPeerId);
     if (!pc) return;
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.flushPendingIce(fromPeerId, pc);
     await applyVideoEncoding(pc, this.maxBitrateMbps);
   }
 
   public async handleIce(fromPeerId: string, candidate: RTCIceCandidateInit): Promise<void> {
     const pc = this.peers.get(fromPeerId);
-    if (!pc) return;
+    if (!pc || !pc.remoteDescription) {
+      const queue = this.pendingIce.get(fromPeerId) ?? [];
+      queue.push(candidate);
+      this.pendingIce.set(fromPeerId, queue);
+      return;
+    }
     try {
       await pc.addIceCandidate(new RTCIceCandidate(candidate));
     } catch {
       // Ignore stale ICE candidates.
+    }
+  }
+
+  private async flushPendingIce(peerId: string, pc: RTCPeerConnection): Promise<void> {
+    const queue = this.pendingIce.get(peerId);
+    if (!queue || queue.length === 0) return;
+    this.pendingIce.delete(peerId);
+    for (const candidate of queue) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch {
+        // Ignore stale ICE candidates.
+      }
     }
   }
 
@@ -272,6 +315,7 @@ export class WebRtcMeshManager {
       this.peers.delete(peerId);
       this.lastBytes.delete(peerId);
     }
+    this.pendingIce.delete(peerId);
   }
 
   public closeAll(): void {
@@ -279,6 +323,7 @@ export class WebRtcMeshManager {
       pc.close();
     }
     this.peers.clear();
+    this.pendingIce.clear();
     this.lastBytes.clear();
     this.stopStatsLoop();
     this.callbacks.onRemoteStream(null);

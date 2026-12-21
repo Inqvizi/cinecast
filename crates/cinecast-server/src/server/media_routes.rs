@@ -19,6 +19,7 @@ use crate::{
     media::{
         hls::HlsStateInfo,
         probe::{MediaInfo, SubtitleTrackInfo},
+        screen::{ScreenStartOptions, ScreenStreamStatus},
     },
     server::auth::{is_authorized_request, require_host_header},
     state::AppState,
@@ -249,6 +250,69 @@ pub async fn hls_audio_file(
     serve_file_with_mime(path, &file).await
 }
 
+pub async fn screen_status(State(state): State<AppState>) -> Json<ScreenStreamStatus> {
+    Json(state.screen.status().await)
+}
+
+pub async fn screen_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    payload: Option<Json<ScreenStartOptions>>,
+) -> Result<Json<ScreenStreamStatus>, AppError> {
+    require_host_header(&state.config, &headers)?;
+    let ffmpeg = state
+        .config
+        .binaries
+        .ffmpeg
+        .as_deref()
+        .ok_or_else(|| AppError::BinaryMissing("ffmpeg not found on PATH".into()))?;
+    let opts = payload.map(|Json(v)| v).unwrap_or(ScreenStartOptions {
+        height: 1080,
+        fps: 60,
+        bitrate_mbps: 6,
+        source: "desktop".to_string(),
+    });
+    let status = state.screen.start(ffmpeg, &state.processes, opts).await?;
+    Ok(Json(status))
+}
+
+pub async fn screen_stop(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<ScreenStreamStatus>, AppError> {
+    require_host_header(&state.config, &headers)?;
+    Ok(Json(state.screen.stop(&state.processes).await))
+}
+
+/// Zero-SSD live MPEG-TS byte stream from `ffmpeg stdout -> broadcast channel`.
+/// Skips lagged chunks so latency stays ~0.3–0.6s even over Cloudflare Tunnel.
+pub async fn screen_stream_ts(State(state): State<AppState>) -> Result<Response, AppError> {
+    let rx = state.screen.subscribe().await?;
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(chunk) => return Some((Ok::<axum::body::Bytes, std::io::Error>(chunk), rx)),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "video/mp2t".to_string()),
+            (header::CACHE_CONTROL, "no-store, no-cache".to_string()),
+            (
+                header::HeaderName::from_static("x-accel-buffering"),
+                "no".to_string(),
+            ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
 pub async fn embedded_subtitle(
     State(state): State<AppState>,
     Path(track): Path<usize>,
@@ -378,9 +442,11 @@ fn content_type_for_path(path: &std::path::Path) -> &'static str {
 }
 
 async fn serve_file_with_mime(path: PathBuf, file_name: &str) -> Result<Response, AppError> {
-    let bytes = tokio::fs::read(&path)
+    let file = File::open(&path)
         .await
         .map_err(|_| AppError::NotFound(format!("segment not ready: {file_name}")))?;
+    let len = file.metadata().await?.len();
+    let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_BYTES);
 
     let content_type = if file_name.ends_with(".m3u8") {
         "application/vnd.apple.mpegurl"
@@ -401,10 +467,11 @@ async fn serve_file_with_mime(path: PathBuf, file_name: &str) -> Result<Response
     Ok((
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, cache),
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CACHE_CONTROL, cache.to_string()),
         ],
-        bytes,
+        Body::from_stream(stream),
     )
         .into_response())
 }

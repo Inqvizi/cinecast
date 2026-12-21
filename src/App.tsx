@@ -19,6 +19,7 @@ import { useCinemaPlayer } from './hooks/useCinemaPlayer';
 import { useIdleControls } from './hooks/useIdleControls';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useMpvPlayer } from './hooks/useMpvPlayer';
+import { useNativeScreenStream } from './hooks/useNativeScreenStream';
 import { useRoomSocket, type AuthCredentials } from './hooks/useRoomSocket';
 import { useScreenShare } from './hooks/useScreenShare';
 import { getApiBaseUrl, isTauriHost } from './lib/env';
@@ -55,7 +56,14 @@ export default function App() {
 
   const [credentials, setCredentials] = useState<AuthCredentials | null>(() => {
     if (isTauriApp) return null;
-    const key = new URLSearchParams(window.location.search).get('key');
+    const params = new URLSearchParams(window.location.search);
+    const hostToken = params.get('hostToken');
+    const isLocalHost =
+      window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (hostToken && isLocalHost) {
+      return { hostToken, displayName: t('app.roleHost') };
+    }
+    const key = params.get('key');
     return key ? { key, displayName: t('auth.namePlaceholder') } : null;
   });
   const [authError, setAuthError] = useState<string | null>(null);
@@ -210,6 +218,14 @@ export default function App() {
     subscribeSignals: room.subscribeSignals,
   });
 
+  const nativeScreen = useNativeScreenStream({
+    videoRef,
+    serverPort,
+    remoteBaseUrl,
+    active: room.authenticated && mode === 'screen',
+    webrtcActive: screen.activeStream !== null,
+  });
+
   const displayCurrentTime = cinema.currentTime;
   const displayDuration = cinema.duration;
   const displayStatus = cinema.localStatus;
@@ -217,7 +233,7 @@ export default function App() {
 
   const activePlayback =
     (mode === 'cinema' && room.roomState.isPlaying) ||
-    (mode === 'screen' && screen.activeStream !== null);
+    (mode === 'screen' && (screen.activeStream !== null || nativeScreen.nativeActive));
   const controlsVisible = useIdleControls(activePlayback, tracksOpen || shareOpen || joinOpen);
 
   // Load media file or subtitle on local host.
@@ -547,6 +563,9 @@ export default function App() {
         mode={mode}
         onModeChange={(m) => {
           setTracksOpen(false);
+          if (m === 'cinema' && screen.isSharing) {
+            screen.stopSharing();
+          }
           room.sendMode(m);
         }}
         serverOnline={room.connected}
@@ -584,6 +603,7 @@ export default function App() {
         mediaInfo={cinema.mediaInfo}
         mpvRunning={mpv.running}
         screenStream={screen.activeStream}
+        nativeScreenActive={nativeScreen.nativeActive}
         activeSubtitle={cinema.activeSubtitle}
         subtitleUrl={subtitleUrl}
         volume={volume}
@@ -595,6 +615,7 @@ export default function App() {
         onJoinRoom={isTauriApp && !isRemoteViewer ? () => setJoinOpen(true) : undefined}
         onReopenMpv={undefined}
         onSwitchToHls={undefined}
+        onSubtitleLoad={cinema.reapplySubtitleOffset}
         onStageClick={() => {
           setTracksOpen(false);
           setShareOpen(false);

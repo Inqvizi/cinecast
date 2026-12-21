@@ -79,6 +79,8 @@ export function useCinemaPlayer({
 
   // Fetch media metadata whenever media revision changes.
   useEffect(() => {
+    setActiveAudioTrack(0);
+    setActiveSubtitleId(null);
     if (roomState.mediaRevision === 0) {
       setMediaInfo(null);
       setHlsStartOffset(0);
@@ -200,8 +202,11 @@ export function useCinemaPlayer({
       const effectiveOffset = offsetSec - startOffsetSec;
       for (let i = 0; i < video.textTracks.length; i++) {
         const track = video.textTracks[i];
-        track.mode = activeSubtitleId ? 'showing' : 'disabled';
-        if (!track.cues) continue;
+        if (!activeSubtitleId) {
+          track.mode = 'disabled';
+          continue;
+        }
+        if (track.mode !== 'showing' || !track.cues) continue;
         for (let j = 0; j < track.cues.length; j++) {
           const cue = track.cues[j] as VTTCue;
           let orig = cueOriginalsRef.current.get(cue);
@@ -223,6 +228,10 @@ export function useCinemaPlayer({
     },
     [videoRef, activeSubtitleId]
   );
+
+  const reapplySubtitleOffset = useCallback(() => {
+    applySubtitleOffset(subtitleOffsetSec, hlsStartOffset);
+  }, [applySubtitleOffset, subtitleOffsetSec, hlsStartOffset]);
 
   useEffect(() => {
     applySubtitleOffset(subtitleOffsetSec, hlsStartOffset);
@@ -346,6 +355,7 @@ export function useCinemaPlayer({
     setSubtitleFontSize,
     subtitleOffsetSec,
     setSubtitleOffsetSec,
+    reapplySubtitleOffset,
     localStatus,
     localDriftMs,
     currentTime,

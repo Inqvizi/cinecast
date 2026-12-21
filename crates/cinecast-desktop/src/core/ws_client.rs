@@ -3,8 +3,8 @@ use std::{sync::mpsc as std_mpsc, time::Duration};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::mpsc as tokio_mpsc;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio::{net::TcpStream, sync::mpsc as tokio_mpsc};
+use tokio_tungstenite::{client_async_tls, connect_async, tungstenite::Message};
 
 use crate::core::protocol::{now_ms, AuthRole, Participant, PlaybackAction, RoomState, SyncStatus};
 
@@ -95,10 +95,10 @@ impl WsWorker {
                 return;
             };
             rt.block_on(async move {
-                let conn = match connect_async(&ws_url).await {
-                    Ok((ws, _)) => ws,
+                let conn = match connect_ws_with_doh_fallback(&ws_url).await {
+                    Ok(ws) => ws,
                     Err(e) => {
-                        let _ = ev_tx.send(WsEvent::Disconnected(e.to_string()));
+                        let _ = ev_tx.send(WsEvent::Disconnected(e));
                         return;
                     }
                 };
@@ -132,7 +132,11 @@ impl WsWorker {
                                 break;
                             }
                         }
-                        Some(cmd) = cmd_rx.recv() => {
+                        maybe_cmd = cmd_rx.recv() => {
+                            let Some(cmd) = maybe_cmd else {
+                                let _ = sink.close().await;
+                                break;
+                            };
                             let payload = match cmd {
                                 WsCommand::PlaybackControl { action, media_time } => json!({
                                     "type": "playback_control",
@@ -213,4 +217,92 @@ impl WsWorker {
     pub fn send(&self, cmd: WsCommand) {
         let _ = self.cmd_tx.send(cmd);
     }
+}
+
+async fn connect_ws_with_doh_fallback(
+    ws_url: &str,
+) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>, String>
+{
+    match tokio::time::timeout(Duration::from_secs(10), connect_async(ws_url)).await {
+        Ok(Ok((ws, _))) => Ok(ws),
+        Ok(Err(err)) => {
+            let msg = err.to_string();
+            let is_dns_err = msg.contains("11001")
+                || msg.to_lowercase().contains("no such host")
+                || msg.to_lowercase().contains("dns");
+            if !is_dns_err {
+                return Err(msg);
+            }
+            // System DNS failed — try DNS-over-HTTPS via Cloudflare 1.1.1.1 without touching OS settings.
+            if let Some(host) = extract_ws_host(ws_url) {
+                if let Some(ip) = resolve_ipv4_doh(&host).await {
+                    let port = if ws_url.starts_with("wss://") {
+                        443
+                    } else {
+                        80
+                    };
+                    let addr = format!("{ip}:{port}");
+                    if let Ok(Ok(stream)) =
+                        tokio::time::timeout(Duration::from_secs(8), TcpStream::connect(&addr))
+                            .await
+                    {
+                        if let Ok(Ok((ws, _))) = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            client_async_tls(ws_url, stream),
+                        )
+                        .await
+                        {
+                            return Ok(ws);
+                        }
+                    }
+                }
+            }
+            Err(msg)
+        }
+        Err(_) => Err("connection timed out (10s) — check tunnel URL".into()),
+    }
+}
+
+fn extract_ws_host(ws_url: &str) -> Option<String> {
+    let rest = ws_url
+        .strip_prefix("wss://")
+        .or_else(|| ws_url.strip_prefix("ws://"))?;
+    let host_port = rest.split('/').next()?;
+    let host = host_port.split(':').next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+async fn resolve_ipv4_doh(host: &str) -> Option<String> {
+    let doh_url = format!("https://1.1.1.1/dns-query?name={host}&type=A");
+    let mut cmd = tokio::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    cmd.args([
+        "-fsS",
+        "--max-time",
+        "6",
+        "-H",
+        "accept: application/dns-json",
+        &doh_url,
+    ]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().await.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let answers = json.get("Answer")?.as_array()?;
+    for ans in answers {
+        if ans.get("type").and_then(|v| v.as_u64()) == Some(1) {
+            if let Some(ip) = ans.get("data").and_then(|v| v.as_str()) {
+                return Some(ip.to_string());
+            }
+        }
+    }
+    None
 }

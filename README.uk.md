@@ -11,11 +11,11 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Інсталятор** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
+| **Нативний GPUI Десктоп (Рекомендовано)** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.0/CineCast-GPUI-Win64.zip) (`~62 МБ RAM`, `libmpv-2.dll` + вшитий веб-інтерфейс) |
 | **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
-| **Експериментальний Rust-клієнт** | [cinecast-desktop-exp-x64.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/cinecast-desktop-exp-x64.exe) (`egui` + вбудований `mpv --wid`, потрібен `mpv.exe`) |
+| **Legacy Tauri v2 інсталятор** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 
-Не впевнений, що качати друзям? Встановлювати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері або поставити десктоп-апку для автооновлень в 1 клік і зручного повного екрана.
+Не впевнений, що качати друзям? Запускати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері (без встановлення!) або розпакувати `CineCast-GPUI-Win64.zip` для нативного DirectX 11 перегляду (**~62 МБ RAM**, без транскоду й із низьколатентним стрімом екрана).
 
 [Усі релізи](https://github.com/Inqvizi/cinecast/releases) · [Встановлення](#встановлення) · [Гарячі клавіші](#гарячі-клавіші) · [Збірка з вихідного коду](#збірка-з-вихідного-коду)
 
@@ -29,19 +29,19 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <strong>&lt; 0.5 с</strong><br />
-      <sub>інспекція фільму через <code>ffprobe</code></sub><br />
-      <sub>без перекодування всього файлу на старті</sub>
+      <strong>~62 МБ</strong><br />
+      <sub>RAM нативного GPUI клієнта</sub><br />
+      <sub>DirectX 11 + вшитий <code>libmpv-2.dll</code></sub>
     </td>
     <td align="center" width="25%">
-      <strong>~1–2 с</strong><br />
-      <sub>стрибок на будь-яку годину (<code>-ss</code>)</sub><br />
-      <sub>навіть у 3-годинному <code>.mkv</code></sub>
+      <strong>0 Б SSD</strong><br />
+      <sub>запис при стрімі екрана</sub><br />
+      <sub>MPEG-TS у RAM · ~0.3–0.6 с затримки</sub>
     </td>
     <td align="center" width="25%">
       <strong>60 fps</strong><br />
-      <sub>WebRTC стрім екрана</sub><br />
-      <sub>1080p / 1440p · чистий стереозвук</sub>
+      <sub>DXGI <code>ddagrab</code> та WebRTC</sub><br />
+      <sub>720p / 1080p / 1440p · вибір вікна</sub>
     </td>
     <td align="center" width="25%">
       <strong>0</strong><br />
@@ -79,7 +79,7 @@
 - **Доступ і права:** вхід за `?key=<token>` або 4-значним PIN. Перемикання режимів, відкриття файлів, завантаження `.srt` і керування тунелем — завжди лише у хоста. `Play` / `Pause` / `Seek` підпорядковуються перемикачу **Лише хост ↔ Усі** (перевіряється на сервері).
 - **Поділитися в 1 клік:** локальний LAN-лінк або тимчасовий `trycloudflare.com` Quick Tunnel прямо з верхньої панелі. При закритті всі процеси `ffmpeg` / `cloudflared` коректно завершуються, а тимчасові HLS-файли видаляються.
 - **Повна локальна незалежність:** гучність, Mute, повний екран (`F`), автоприховування верхньої/нижньої панелі (`2.5 с`), HUD (`H`) і мова (`EN / UA`) діють лише локально у кожного глядача.
-- **Експериментальний Rust-клієнт (`crates/cinecast-desktop`):** прототип окремого `eframe`/`egui` клієнта з вбудованим Win32 `mpv.exe --wid=<HWND>` для прямого відтворення без накладних витрат WebView2.
+- **Нативний Rust-десктоп (`crates/cinecast-desktop`):** GPU-рендер **GPUI 0.3 (DirectX 11)** із вбудованим **`libmpv-2.dll`** (`~62 МБ RAM`), вшитим веб-інтерфейсом (`rust-embed`), вбудованим `1.1.1.1` DoH для Cloudflare-тунелів, **вибором вікна або всього екрана (DXGI)**, якістю (`720p/1080p/1440p`), FPS (`30/60`), бітрейтом (`4–12 Mbps`), прямою **`MPEG-TS` трансляцією у RAM** (`0` записів на SSD, `~0.3–0.6 с` затримки) та чистою `LIVE`-панеллю.
 
 ## Архітектура
 

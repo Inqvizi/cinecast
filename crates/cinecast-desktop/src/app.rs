@@ -1,23 +1,25 @@
 use std::{
-    sync::mpsc as std_mpsc,
+    path::PathBuf,
+    sync::{mpsc as std_mpsc, Arc},
     time::{Duration, Instant},
 };
 
 use cinecast_server::tunnel::TunnelStatus;
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent,
+    div, img, prelude::*, px, svg, ClipboardItem, Context, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, RenderImage,
     SharedString, Window, WindowControlArea,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{
     core::{
         host::{HostCommand, HostController, HostEvent, HostInfo},
         i18n::I18n,
-        mpv_ipc::{resolve_mpv_binary, MpvIpc, TrackKind},
+        libmpv::LibMpvPlayer,
+        mpv_ipc::TrackKind,
         protocol::{
-            format_timecode, now_ms, parse_room_url, parse_timestamp_input, AuthRole, Participant,
-            PlaybackAction, RoomMode, RoomState, SyncStatus,
+            format_timecode, now_ms, parse_room_url, AuthRole, Participant, PlaybackAction,
+            RoomMode, RoomState, SyncStatus,
         },
         storage::DesktopConfig,
         sync::{DriftDecision, SyncEngine},
@@ -29,19 +31,17 @@ use crate::{
     },
 };
 
-const TITLEBAR_HEIGHT: f32 = 38.0;
-const SIDEBAR_WIDTH: f32 = 264.0;
-const TRANSPORT_HEIGHT: f32 = 62.0;
-const STATUS_BAR_HEIGHT: f32 = 24.0;
+const TOPBAR_HEIGHT: f32 = 44.0;
+const TRANSPORT_HEIGHT: f32 = 60.0;
+const DRAWER_WIDTH: f32 = 292.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SidebarTab {
-    Host,
-    Rooms,
-    People,
+pub enum ActiveDrawer {
+    None,
+    Share,
+    Join,
+    Hud,
     Tracks,
-    Stats,
-    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +49,13 @@ pub enum TextFieldTarget {
     Url,
     Pin,
     Name,
-    JumpTime,
+}
+
+#[derive(Debug)]
+enum PickerResult {
+    Movie(PathBuf),
+    Subtitle(PathBuf),
+    LibMpvDll(PathBuf),
 }
 
 pub struct CineCastApp {
@@ -57,17 +63,21 @@ pub struct CineCastApp {
     config: DesktopConfig,
     focus_handle: FocusHandle,
 
-    sidebar_tab: SidebarTab,
+    drawer: ActiveDrawer,
     active_input: Option<TextFieldTarget>,
-    jump_modal_open: bool,
+    input_select_all: bool,
+    initial_focus_done: bool,
+    dragging_timeline: bool,
+    scrub_time: f64,
+    dragging_volume: bool,
 
     url_input: String,
     pin_input: String,
     name_input: String,
-    jump_input: String,
 
     connected: bool,
     authenticated: bool,
+    is_remote_viewer: bool,
     peer_id: Option<String>,
     role: AuthRole,
     base_url: Option<String>,
@@ -87,28 +97,50 @@ pub struct CineCastApp {
     host_rx: Option<std_mpsc::Receiver<HostEvent>>,
     host_info: Option<HostInfo>,
     host_tunnel: TunnelStatus,
+    host_screen_active: bool,
+    host_screen_label: Option<String>,
+    viewer_screen_loaded: bool,
+    screen_source: String,
+    screen_height: u32,
+    screen_fps: u32,
+    screen_bitrate_mbps: u32,
+    screen_windows: Vec<String>,
     host_media_summary: Option<String>,
-    pending_host_media: Option<std::path::PathBuf>,
-    mpv: MpvIpc,
-    mpv_path: Option<String>,
+    pending_host_media: Option<PathBuf>,
+
+    picker_tx: std_mpsc::Sender<PickerResult>,
+    picker_rx: std_mpsc::Receiver<PickerResult>,
+
+    mpv: LibMpvPlayer,
+    pending_drop_images: Vec<Arc<RenderImage>>,
     loaded_revision: u64,
     last_sync_tick: Instant,
     last_telemetry_tick: Instant,
+    toast: Option<(String, Instant)>,
     is_fullscreen: bool,
+}
+
+fn icon(path: &'static str, size_px: f32, color_hex: u32) -> impl IntoElement {
+    svg()
+        .path(path)
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .text_color(c(color_hex))
 }
 
 impl CineCastApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let config = DesktopConfig::load();
         let i18n = I18n::load();
-        let mpv_path = resolve_mpv_binary(config.mpv_override_path.as_deref());
-        let status_text = match &mpv_path {
-            Some(p) => format!("mpv ready: {p}"),
+        let mpv = LibMpvPlayer::new(config.mpv_override_path.as_deref());
+        let status_text = match &mpv.dll_path {
+            Some(p) => format!("libmpv ready: {p}"),
             None => i18n
                 .ui(
                     config.lang,
-                    "mpv.exe not found — install shinchiro.mpv or pick path in Settings",
-                    "mpv.exe не знайдено — встановіть shinchiro.mpv або вкажіть шлях у Налаштуваннях",
+                    "libmpv-2.dll not found — place it beside the exe or select it in CC",
+                    "libmpv-2.dll не знайдено — покладіть поруч з exe або оберіть у CC",
                 )
                 .to_string(),
         };
@@ -118,15 +150,24 @@ impl CineCastApp {
             .map(|r| r.url.clone())
             .unwrap_or_else(|| "http://127.0.0.1:38420".to_string());
         let name_input = config.display_name.clone();
+        let (picker_tx, picker_rx) = std_mpsc::channel();
 
-        // Background ticker drains WebSocket + mpv IPC events smoothly without blocking UI.
+        // Start embedded Host server automatically on launch, matching the web/Tauri UX.
+        let (host_ctrl, host_rx) = HostController::start();
+
+        // Fast adaptive loop: ~60fps when libmpv is rendering frames, calm when idle.
         cx.spawn(async move |this, cx| loop {
+            let active = this
+                .read_with(cx, |app, _| app.mpv.is_active())
+                .unwrap_or(false);
+            let wait_ms = if active { 16 } else { 100 };
             cx.background_executor()
-                .timer(Duration::from_millis(120))
+                .timer(Duration::from_millis(wait_ms))
                 .await;
             let ok = this.update(cx, |app, cx| {
-                app.tick_workers(None);
-                cx.notify();
+                if app.tick_workers() {
+                    cx.notify();
+                }
             });
             if ok.is_err() {
                 break;
@@ -138,17 +179,21 @@ impl CineCastApp {
             i18n,
             config,
             focus_handle: cx.focus_handle(),
-            sidebar_tab: SidebarTab::Host,
+            drawer: ActiveDrawer::None,
             active_input: None,
-            jump_modal_open: false,
+            input_select_all: false,
+            initial_focus_done: false,
+            dragging_timeline: false,
+            scrub_time: 0.0,
+            dragging_volume: false,
             url_input: default_url,
             pin_input: String::new(),
             name_input,
-            jump_input: String::new(),
             connected: false,
             authenticated: false,
+            is_remote_viewer: false,
             peer_id: None,
-            role: AuthRole::Viewer,
+            role: AuthRole::Host,
             base_url: None,
             invite_url: None,
             stream_token: None,
@@ -160,26 +205,49 @@ impl CineCastApp {
             last_sync_status: SyncStatus::Synced,
             ws: None,
             ws_rx: None,
-            host: None,
-            host_rx: None,
+            host: Some(host_ctrl),
+            host_rx: Some(host_rx),
             host_info: None,
             host_tunnel: TunnelStatus::Stopped,
+            host_screen_active: false,
+            host_screen_label: None,
+            viewer_screen_loaded: false,
+            screen_source: "desktop".to_string(),
+            screen_height: 1080,
+            screen_fps: 60,
+            screen_bitrate_mbps: 6,
+            screen_windows: crate::core::host::list_open_windows(),
             host_media_summary: None,
             pending_host_media: None,
-            mpv: MpvIpc::new(),
-            mpv_path,
+            picker_tx,
+            picker_rx,
+            mpv,
+            pending_drop_images: Vec::new(),
             loaded_revision: 0,
             last_sync_tick: Instant::now(),
             last_telemetry_tick: Instant::now(),
+            toast: None,
             is_fullscreen: false,
         }
+    }
+
+    fn show_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now() + Duration::from_millis(2200)));
     }
 
     fn t(&self, en: &'static str, uk: &'static str) -> &'static str {
         self.i18n.ui(self.config.lang, en, uk)
     }
 
-    fn connect(&mut self) {
+    fn toggle_drawer(&mut self, next: ActiveDrawer) {
+        self.drawer = if self.drawer == next {
+            ActiveDrawer::None
+        } else {
+            next
+        };
+    }
+
+    fn connect_remote(&mut self) {
         let Some(parsed) = parse_room_url(&self.url_input) else {
             self.status_text = self
                 .t("Invalid room URL", "Невірне посилання кімнати")
@@ -208,7 +276,7 @@ impl CineCastApp {
             return;
         }
 
-        self.disconnect();
+        self.disconnect_ws();
         let display_name = self.name_input.trim().to_string();
         let final_name = if display_name.is_empty() {
             "Desktop".to_string()
@@ -228,26 +296,44 @@ impl CineCastApp {
             WsWorker::spawn(parsed.ws_url(), parsed.key.clone(), pin, None, final_name);
         self.base_url = Some(parsed.base_url.clone());
         self.invite_url = Some(parsed.invite_url());
+        self.is_remote_viewer = true;
         self.ws = Some(worker);
         self.ws_rx = Some(rx);
         self.status_text = self.t("Connecting...", "Підключення...").to_string();
     }
 
-    fn disconnect(&mut self) {
+    fn reconnect_local_host(&mut self) {
+        self.disconnect_ws();
+        self.is_remote_viewer = false;
+        if let Some(info) = &self.host_info {
+            let (worker, rx) = WsWorker::spawn(
+                info.local_ws_url(),
+                Some(info.room_key.clone()),
+                None,
+                Some(info.host_token.clone()),
+                self.config.display_name.clone(),
+            );
+            self.base_url = Some(format!("http://127.0.0.1:{}", info.port));
+            self.invite_url = Some(info.primary_lan_url());
+            self.ws = Some(worker);
+            self.ws_rx = Some(rx);
+            self.role = AuthRole::Host;
+        }
+    }
+
+    fn disconnect_ws(&mut self) {
         self.mpv.stop();
         self.ws = None;
         self.ws_rx = None;
         self.connected = false;
         self.authenticated = false;
         self.peer_id = None;
-        self.role = AuthRole::Viewer;
         self.stream_token = None;
         self.participants.clear();
         self.loaded_revision = 0;
         self.sync_engine.reset();
         self.last_drift_ms = 0;
         self.last_sync_status = SyncStatus::Synced;
-        self.status_text = self.t("Disconnected", "Відключено").to_string();
     }
 
     fn send_control(&self, action: PlaybackAction, media_time: f64) {
@@ -269,90 +355,91 @@ impl CineCastApp {
         }
     }
 
-    fn pick_mpv_binary(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("mpv executable", &["exe"])
-            .pick_file()
-        {
-            let path_str = path.to_string_lossy().into_owned();
-            self.config.mpv_override_path = Some(path_str.clone());
-            self.config.save();
-            self.mpv_path = Some(path_str.clone());
-            self.status_text = format!("mpv: {path_str}");
-        }
-    }
-
-    fn load_external_subtitle(&self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
-            .pick_file()
-        {
-            self.mpv.add_external_subtitle(&path.to_string_lossy());
-        }
-    }
-
-    fn start_hosting(&mut self, open_picker_after: bool) {
-        if self.host.is_none() {
-            let (controller, rx) = HostController::start();
-            self.host = Some(controller);
-            self.host_rx = Some(rx);
-            self.status_text = self
-                .t("Starting host server...", "Запуск сервера хоста...")
-                .to_string();
-        }
-        if open_picker_after {
+    fn spawn_movie_picker(&self) {
+        let tx = self.picker_tx.clone();
+        std::thread::spawn(move || {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Video", &["mkv", "mp4", "mov", "webm"])
                 .pick_file()
             {
-                if let Some(host) = &self.host {
-                    if self.host_info.is_some() {
-                        host.send(HostCommand::LoadMedia { path });
-                    } else {
-                        self.pending_host_media = Some(path);
+                let _ = tx.send(PickerResult::Movie(path));
+            }
+        });
+    }
+
+    fn spawn_subtitle_picker(&self) {
+        let tx = self.picker_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"])
+                .pick_file()
+            {
+                let _ = tx.send(PickerResult::Subtitle(path));
+            }
+        });
+    }
+
+    fn spawn_libmpv_picker(&self) {
+        let tx = self.picker_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("libmpv DLL", &["dll"])
+                .pick_file()
+            {
+                let _ = tx.send(PickerResult::LibMpvDll(path));
+            }
+        });
+    }
+
+    fn tick_workers(&mut self) -> bool {
+        let mut dirty = false;
+
+        // 1. Drain non-blocking native file dialog results.
+        let mut picked = Vec::new();
+        while let Ok(res) = self.picker_rx.try_recv() {
+            picked.push(res);
+        }
+        if !picked.is_empty() {
+            dirty = true;
+        }
+        for res in picked {
+            match res {
+                PickerResult::Movie(path) => {
+                    if self.is_remote_viewer {
+                        self.reconnect_local_host();
                     }
+                    if let Some(host) = &self.host {
+                        if self.host_info.is_some() {
+                            host.send(HostCommand::LoadMedia { path });
+                        } else {
+                            self.pending_host_media = Some(path);
+                        }
+                    }
+                }
+                PickerResult::Subtitle(path) => {
+                    self.mpv.add_external_subtitle(&path.to_string_lossy());
+                }
+                PickerResult::LibMpvDll(path) => {
+                    let path_str = path.to_string_lossy().into_owned();
+                    self.config.mpv_override_path = Some(path_str.clone());
+                    self.config.save();
+                    self.mpv.shutdown();
+                    self.mpv = LibMpvPlayer::new(Some(&path_str));
+                    self.loaded_revision = 0;
+                    self.status_text = format!("libmpv: {path_str}");
                 }
             }
         }
-    }
 
-    fn stop_hosting(&mut self) {
-        self.disconnect();
-        if let Some(host) = self.host.take() {
-            host.shutdown();
-        }
-        self.host_rx = None;
-        self.host_info = None;
-        self.host_media_summary = None;
-        self.pending_host_media = None;
-        self.host_tunnel = TunnelStatus::Stopped;
-        self.status_text = self
-            .t("Host server stopped", "Сервер хоста зупинено")
-            .to_string();
-    }
-
-    fn open_host_movie_picker(&mut self) {
-        if self.host.is_none() {
-            self.start_hosting(true);
-            return;
-        }
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Video", &["mkv", "mp4", "mov", "webm"])
-            .pick_file()
-        {
-            if let Some(host) = &self.host {
-                host.send(HostCommand::LoadMedia { path });
-            }
-        }
-    }
-
-    fn tick_workers(&mut self, parent_hwnd: Option<isize>) {
-        // Process embedded host server events first.
+        // 2. Drain embedded Host server events.
         let mut host_events = Vec::new();
         if let Some(rx) = &self.host_rx {
             while let Ok(ev) = rx.try_recv() {
                 host_events.push(ev);
             }
+        }
+        if !host_events.is_empty() {
+            dirty = true;
         }
         for ev in host_events {
             match ev {
@@ -365,15 +452,14 @@ impl CineCastApp {
                     let name = self.config.display_name.clone();
                     self.host_info = Some(info);
 
-                    // Auto-connect this GPUI window to its own local server as HOST.
-                    let (worker, rx) = WsWorker::spawn(ws_url, Some(key), None, Some(token), name);
-                    self.base_url = Some(base_url);
-                    self.invite_url = Some(invite);
-                    self.ws = Some(worker);
-                    self.ws_rx = Some(rx);
-                    self.status_text = self
-                        .t("Hosting room locally", "Хостинг кімнати запущено")
-                        .to_string();
+                    if !self.is_remote_viewer {
+                        let (worker, rx) =
+                            WsWorker::spawn(ws_url, Some(key), None, Some(token), name);
+                        self.base_url = Some(base_url);
+                        self.invite_url = Some(invite);
+                        self.ws = Some(worker);
+                        self.ws_rx = Some(rx);
+                    }
 
                     if let Some(pending) = self.pending_host_media.take() {
                         if let Some(host) = &self.host {
@@ -388,14 +474,42 @@ impl CineCastApp {
                     audio_tracks,
                     sub_tracks,
                 } => {
-                    self.host_media_summary = Some(format!(
-                        "{video_codec} · {} · A:{audio_tracks} S:{sub_tracks}",
-                        format_timecode(duration)
-                    ));
-                    self.status_text = format!("Loaded: {file_name}");
+                    if !self.is_remote_viewer {
+                        self.host_media_summary = Some(format!(
+                            "{video_codec} · {} · A:{audio_tracks} S:{sub_tracks}",
+                            format_timecode(duration)
+                        ));
+                        self.status_text = format!("Loaded: {file_name}");
+                    }
                 }
                 HostEvent::Tunnel(status) => {
                     self.host_tunnel = status;
+                }
+                HostEvent::Screen(status) => {
+                    if self.is_remote_viewer {
+                        continue;
+                    }
+                    self.host_screen_active = status.active;
+                    if status.active {
+                        self.host_screen_label = Some(format!(
+                            "{}x{} · {}fps · {} Mbps · {}",
+                            status.width, status.height, status.fps, status.bitrate_mbps, status.backend
+                        ));
+                        self.status_text = format!(
+                            "Screen capture active ({} / {})",
+                            status.backend, status.encoder
+                        );
+                        if let Some(info) = &self.host_info {
+                            let url = format!("http://127.0.0.1:{}/api/screen/stream.ts", info.port);
+                            let _ = self.mpv.open(&url, 0.0, false, 0.0, true);
+                        }
+                    } else {
+                        self.host_screen_label = None;
+                        self.status_text = "Screen capture stopped".into();
+                        if self.room_state.mode == RoomMode::Screen {
+                            self.mpv.stop();
+                        }
+                    }
                 }
                 HostEvent::Error(msg) => {
                     self.status_text = msg;
@@ -406,22 +520,29 @@ impl CineCastApp {
             }
         }
 
+        // 3. Drain WebSocket events.
         let mut events = Vec::new();
         if let Some(rx) = &self.ws_rx {
             while let Ok(ev) = rx.try_recv() {
                 events.push(ev);
             }
         }
-
+        if !events.is_empty() {
+            dirty = true;
+        }
         for ev in events {
             match ev {
                 WsEvent::Connected => {
                     self.connected = true;
-                    self.status_text = self.t("Authenticating...", "Авторизація...").to_string();
                 }
                 WsEvent::Disconnected(reason) => {
                     self.connected = false;
                     self.authenticated = false;
+                    self.peer_id = None;
+                    self.stream_token = None;
+                    self.participants.clear();
+                    self.viewer_screen_loaded = false;
+                    self.sync_engine.reset();
                     self.mpv.stop();
                     self.loaded_revision = 0;
                     self.status_text = format!("Disconnected: {reason}");
@@ -439,12 +560,12 @@ impl CineCastApp {
                     self.stream_token = Some(stream_token);
                     self.room_state = state;
                     self.participants = participants;
-                    self.status_text = self
-                        .t(
-                            "Joined room (Direct HTTP Range -> mpv)",
-                            "У кімнаті (Прямий HTTP Range -> mpv)",
-                        )
-                        .to_string();
+                    if self.drawer == ActiveDrawer::Join {
+                        self.drawer = ActiveDrawer::None;
+                    }
+                    if self.is_remote_viewer {
+                        self.status_text = self.t("Connected", "Підключено").to_string();
+                    }
                 }
                 WsEvent::RoomState(state) => {
                     self.room_state = state;
@@ -466,16 +587,22 @@ impl CineCastApp {
             }
         }
 
-        self.mpv.poll_events();
-
-        // Hide embedded mpv cleanly whenever screen share mode or jump modal is active.
-        let should_show_mpv = self.authenticated
-            && self.room_state.mode == RoomMode::Cinema
-            && self.room_state.media_revision > 0
-            && !self.jump_modal_open;
-
-        if self.mpv.is_running() {
-            self.mpv.set_visible(should_show_mpv);
+        // 4. Drain latest libmpv rendered frame & telemetry snapshots.
+        let (old_frames, err, mpv_changed) = self.mpv.poll_events();
+        if mpv_changed {
+            dirty = true;
+        }
+        // Bound pending_drop_images so minimized/throttled windows (where render() is paused)
+        // can NEVER accumulate unbounded 3.5 MB RenderImage frames (fixes the 2.45 GB RAM leak!).
+        self.pending_drop_images.extend(old_frames);
+        const MAX_PENDING_DROPS: usize = 2;
+        if self.pending_drop_images.len() > MAX_PENDING_DROPS {
+            let excess = self.pending_drop_images.len() - MAX_PENDING_DROPS;
+            self.pending_drop_images.drain(0..excess);
+        }
+        if let Some(msg) = err {
+            self.status_text = msg;
+            dirty = true;
         }
 
         if self.authenticated
@@ -483,17 +610,10 @@ impl CineCastApp {
             && self.room_state.media_revision > 0
             && self.room_state.media_revision != self.loaded_revision
         {
-            if let (Some(mpv_path), Some(base_url), Some(token), Some(hwnd)) = (
-                &self.mpv_path,
-                &self.base_url,
-                &self.stream_token,
-                parent_hwnd,
-            ) {
+            if let (Some(base_url), Some(token)) = (&self.base_url, &self.stream_token) {
                 let stream_url = format!("{base_url}/api/media/stream?key={token}");
                 let start = self.current_target_time();
-                match self.mpv.open_embedded(
-                    mpv_path,
-                    hwnd,
+                match self.mpv.open(
                     &stream_url,
                     start,
                     !self.room_state.is_playing,
@@ -507,44 +627,73 @@ impl CineCastApp {
                         self.sync_engine
                             .suppress_remote_echo(Duration::from_secs(2));
                     }
-                    Err(err) => {
-                        self.status_text = err;
+                    Err(e) => {
+                        self.status_text = e;
                     }
                 }
             }
         }
 
-        // Apply authoritative sync policy every 450ms while mpv is active.
-        if self.mpv.is_running() && self.last_sync_tick.elapsed() >= Duration::from_millis(450) {
+        // 4b. Auto-open live Screen Share HLS stream for desktop viewers (no browser needed!).
+        if self.authenticated && !self.is_host() {
+            if self.room_state.mode == RoomMode::Screen {
+                if !self.viewer_screen_loaded {
+                    if let Some(base_url) = self.base_url.clone() {
+                        let stream_url = format!("{base_url}/api/screen/stream.ts");
+                        let _ = self
+                            .mpv
+                            .open(&stream_url, 0.0, false, self.effective_volume(), true);
+                        self.viewer_screen_loaded = true;
+                        dirty = true;
+                    }
+                }
+            } else {
+                self.viewer_screen_loaded = false;
+            }
+        }
+
+        // 5. Apply sync engine drift policy every 450ms (Cinema Mode only — never pause/seek live Screen Share!).
+        if self.mpv.is_active() && self.last_sync_tick.elapsed() >= Duration::from_millis(450) {
             self.last_sync_tick = Instant::now();
-            let target = self.current_target_time();
-            self.mpv.set_pause(!self.room_state.is_playing);
-            self.mpv.set_volume(self.effective_volume());
+            if self.room_state.mode == RoomMode::Screen {
+                self.mpv.set_pause(false);
+                self.mpv.set_speed(1.0);
+                self.mpv.set_volume(if self.is_host() {
+                    0.0
+                } else {
+                    self.effective_volume()
+                });
+            } else {
+                let target = self.current_target_time();
+                self.mpv.set_pause(!self.room_state.is_playing);
+                self.mpv.set_volume(self.effective_volume());
 
-            if !self.sync_engine.is_echo_suppressed() {
-                let decision = self.sync_engine.evaluate_drift(
-                    self.mpv.snapshot.time_pos,
-                    target,
-                    self.room_state.is_playing,
-                );
-                self.last_drift_ms = decision.drift_ms();
-                self.last_sync_status = decision.status();
+                if !self.sync_engine.is_echo_suppressed() {
+                    let decision = self.sync_engine.evaluate_drift(
+                        self.mpv.snapshot.time_pos,
+                        target,
+                        self.room_state.is_playing,
+                    );
+                    self.last_drift_ms = decision.drift_ms();
+                    self.last_sync_status = decision.status();
 
-                match decision {
-                    DriftDecision::Synced { speed, .. } | DriftDecision::SoftSync { speed, .. } => {
-                        self.mpv.set_speed(speed);
-                    }
-                    DriftDecision::HardSeek { target_time, .. } => {
-                        self.mpv.set_speed(1.0);
-                        self.mpv.seek_absolute(target_time);
-                        self.sync_engine
-                            .suppress_remote_echo(Duration::from_millis(900));
+                    match decision {
+                        DriftDecision::Synced { speed, .. }
+                        | DriftDecision::SoftSync { speed, .. } => {
+                            self.mpv.set_speed(speed);
+                        }
+                        DriftDecision::HardSeek { target_time, .. } => {
+                            self.mpv.set_speed(1.0);
+                            self.mpv.seek_absolute(target_time);
+                            self.sync_engine
+                                .suppress_remote_echo(Duration::from_millis(900));
+                        }
                     }
                 }
             }
         }
 
-        // Report client telemetry every 3 seconds so host/friends see accurate ping & drift.
+        // 6. Send participant telemetry every 3 seconds (fixed SyncStatus enum!).
         if self.authenticated && self.last_telemetry_tick.elapsed() >= Duration::from_secs(3) {
             self.last_telemetry_tick = Instant::now();
             if let Some(ws) = &self.ws {
@@ -555,6 +704,15 @@ impl CineCastApp {
                 });
             }
         }
+
+        if let Some((_, expires)) = &self.toast {
+            if Instant::now() >= *expires {
+                self.toast = None;
+                dirty = true;
+            }
+        }
+
+        dirty
     }
 
     fn handle_key_down(
@@ -563,44 +721,65 @@ impl CineCastApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = event.keystroke.key.as_str();
+        let key_lower = event.keystroke.key.to_lowercase();
+        let key = key_lower.as_str();
         let ctrl = event.keystroke.modifiers.control;
         let shift = event.keystroke.modifiers.shift;
 
-        // Text input routing when a sidebar/modal field is focused.
         if let Some(target) = self.active_input {
             if key == "escape" {
                 self.active_input = None;
-                self.jump_modal_open = false;
+                self.input_select_all = false;
                 cx.notify();
                 return;
             }
             if key == "enter" {
-                match target {
-                    TextFieldTarget::Url | TextFieldTarget::Pin | TextFieldTarget::Name => {
-                        self.active_input = None;
-                        self.connect();
-                    }
-                    TextFieldTarget::JumpTime => {
-                        if let Some(sec) = parse_timestamp_input(&self.jump_input) {
-                            self.send_control(PlaybackAction::Seek, sec);
-                        }
-                        self.jump_input.clear();
-                        self.active_input = None;
-                        self.jump_modal_open = false;
-                    }
+                self.active_input = None;
+                self.input_select_all = false;
+                self.connect_remote();
+                cx.notify();
+                return;
+            }
+            // Match both Latin and Ukrainian/Cyrillic layouts for Ctrl+A/C/X/V.
+            if ctrl && matches!(key, "a" | "ф") {
+                self.input_select_all = !self.field_ref(target).is_empty();
+                cx.notify();
+                return;
+            }
+            if ctrl && matches!(key, "c" | "с") {
+                let text = self.field_ref(target).to_string();
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                return;
+            }
+            if ctrl && matches!(key, "x" | "ч") {
+                let text = self.field_ref(target).to_string();
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.field_mut(target).clear();
+                    self.input_select_all = false;
+                    cx.notify();
+                }
+                return;
+            }
+            if key == "backspace" || key == "delete" {
+                if self.input_select_all {
+                    self.field_mut(target).clear();
+                    self.input_select_all = false;
+                } else {
+                    self.field_mut(target).pop();
                 }
                 cx.notify();
                 return;
             }
-            if key == "backspace" {
-                self.field_mut(target).pop();
-                cx.notify();
-                return;
-            }
-            if ctrl && key == "v" {
+            if ctrl && matches!(key, "v" | "м") {
                 if let Some(item) = cx.read_from_clipboard() {
                     if let Some(text) = item.text() {
+                        if self.input_select_all {
+                            self.field_mut(target).clear();
+                            self.input_select_all = false;
+                        }
                         self.field_mut(target).push_str(text.trim());
                         cx.notify();
                     }
@@ -609,6 +788,10 @@ impl CineCastApp {
             }
             if !ctrl && !event.keystroke.modifiers.alt {
                 if let Some(ch) = &event.keystroke.key_char {
+                    if self.input_select_all {
+                        self.field_mut(target).clear();
+                        self.input_select_all = false;
+                    }
                     self.field_mut(target).push_str(ch);
                     cx.notify();
                     return;
@@ -617,25 +800,14 @@ impl CineCastApp {
             return;
         }
 
-        if ctrl && key == "b" {
-            self.config.sidebar_open = !self.config.sidebar_open;
-            self.config.save();
-            cx.notify();
-            return;
-        }
-        if ctrl && key == "g" {
-            self.jump_modal_open = !self.jump_modal_open;
-            self.active_input = if self.jump_modal_open {
-                Some(TextFieldTarget::JumpTime)
-            } else {
-                None
-            };
+        if key == "escape" && self.drawer != ActiveDrawer::None {
+            self.drawer = ActiveDrawer::None;
             cx.notify();
             return;
         }
 
         match key {
-            "space" | "k" => {
+            "space" | "k" | "л" => {
                 if self.authenticated && self.room_state.mode == RoomMode::Cinema {
                     let action = if self.room_state.is_playing {
                         PlaybackAction::Pause
@@ -668,11 +840,13 @@ impl CineCastApp {
                 };
                 self.send_control(PlaybackAction::Seek, self.current_target_time() + delta);
             }
-            "j" => self.send_control(
+            "j" | "о" => self.send_control(
                 PlaybackAction::Seek,
                 (self.current_target_time() - 10.0).max(0.0),
             ),
-            "l" => self.send_control(PlaybackAction::Seek, self.current_target_time() + 10.0),
+            "l" | "д" => {
+                self.send_control(PlaybackAction::Seek, self.current_target_time() + 10.0)
+            }
             "up" => {
                 self.config.volume = (self.config.volume + 5.0).clamp(0.0, 100.0);
                 self.config.save();
@@ -683,22 +857,29 @@ impl CineCastApp {
                 self.config.save();
                 self.mpv.set_volume(self.effective_volume());
             }
-            "m" => {
+            "m" | "ь" => {
                 self.config.muted = !self.config.muted;
                 self.config.save();
                 self.mpv.set_volume(self.effective_volume());
             }
-            "f" => {
+            "f" | "а" => {
                 self.is_fullscreen = !self.is_fullscreen;
                 window.toggle_fullscreen();
             }
-            "h" => {
-                self.config.sidebar_open = true;
-                self.sidebar_tab = SidebarTab::Stats;
+            "h" | "р" => {
+                self.toggle_drawer(ActiveDrawer::Hud);
             }
             _ => {}
         }
         cx.notify();
+    }
+
+    fn field_ref(&self, target: TextFieldTarget) -> &str {
+        match target {
+            TextFieldTarget::Url => &self.url_input,
+            TextFieldTarget::Pin => &self.pin_input,
+            TextFieldTarget::Name => &self.name_input,
+        }
     }
 
     fn field_mut(&mut self, target: TextFieldTarget) -> &mut String {
@@ -706,71 +887,45 @@ impl CineCastApp {
             TextFieldTarget::Url => &mut self.url_input,
             TextFieldTarget::Pin => &mut self.pin_input,
             TextFieldTarget::Name => &mut self.name_input,
-            TextFieldTarget::JumpTime => &mut self.jump_input,
         }
     }
 
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let dot_color = if self.authenticated {
-            STATUS_OK
-        } else if self.connected {
-            STATUS_WARN
-        } else {
-            TEXT_MUTED
-        };
-        let role_label = match self.role {
-            AuthRole::Host => self.t("HOST", "ХОСТ"),
-            AuthRole::Viewer => self.t("VIEWER", "ГЛЯДАЧ"),
-        };
-        let title = self.room_state.media_title.clone().unwrap_or_else(|| {
-            self.t("No media loaded", "Медіа не завантажено")
-                .to_string()
-        });
+    fn is_host(&self) -> bool {
+        !self.is_remote_viewer && self.role == AuthRole::Host
+    }
 
-        div()
-            .h(px(TITLEBAR_HEIGHT))
-            .w_full()
-            .bg(c(SURFACE))
-            .border_b_1()
-            .border_color(c(BORDER))
+    /// Pixel-matched top bar mirroring CineCast React `TopBar.tsx` with Lucide SVG icons.
+    fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_host = self.is_host();
+        let server_online = if self.is_remote_viewer {
+            self.authenticated
+        } else {
+            self.host_info.is_some() && self.authenticated
+        };
+        let dot_color = if server_online {
+            STATUS_OK
+        } else {
+            STATUS_WARN
+        };
+        let role_label = if is_host {
+            self.t("HOST", "ХОСТ")
+        } else {
+            self.t("VIEWER", "ГЛЯДАЧ")
+        };
+        let tunnel_active = matches!(self.host_tunnel, TunnelStatus::Active { .. });
+        let room_pin = self.host_info.as_ref().map(|i| i.room_pin.clone());
+        let cinema_active = self.room_state.mode == RoomMode::Cinema;
+        let screen_active = self.room_state.mode == RoomMode::Screen;
+
+        let mut left = div()
             .flex()
             .items_center()
-            .justify_between()
-            .px(px(10.0))
+            .gap(px(9.0))
             .child(
-                // Left cluster: Sidebar toggle, Brand, Role badge, Media title
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("toggle-sidebar")
-                            .px(px(7.0))
-                            .py(px(3.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(c(if self.config.sidebar_open {
-                                BORDER_ACTIVE
-                            } else {
-                                BORDER
-                            }))
-                            .bg(c(if self.config.sidebar_open {
-                                ELEVATED
-                            } else {
-                                SURFACE
-                            }))
-                            .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(HOVER)).text_color(c(TEXT_PRIMARY)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.config.sidebar_open = !this.config.sidebar_open;
-                                this.config.save();
-                                cx.notify();
-                            }))
-                            .child("▤"),
-                    )
+                    .gap(px(7.0))
                     .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(c(dot_color)))
                     .child(
                         div()
@@ -785,172 +940,903 @@ impl CineCastApp {
                             .rounded(px(4.0))
                             .border_1()
                             .border_color(c(BORDER))
-                            .bg(c(ELEVATED))
                             .text_xs()
-                            .text_color(c(ACCENT))
+                            .text_color(c(TEXT_SECONDARY))
                             .child(role_label),
+                    ),
+            )
+            .child(div().w(px(1.0)).h(px(16.0)).bg(c(BORDER)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .p(px(2.0))
+                    .rounded(px(5.0))
+                    .bg(c(BG))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .child(
+                        div()
+                            .id("mode-cinema")
+                            .px(px(9.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_xs()
+                            .bg(c(if cinema_active { ELEVATED } else { BG }))
+                            .text_color(c(if cinema_active {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.is_host() {
+                                    if let Some(host) = &this.host {
+                                        host.send(HostCommand::SetMode(RoomMode::Cinema));
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                            .child(icon(
+                                "icons/film.svg",
+                                13.0,
+                                if cinema_active {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child(self.t("Cinema", "Кіно")),
                     )
                     .child(
                         div()
+                            .id("mode-screen")
+                            .px(px(9.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .max_w(px(380.0))
-                            .truncate()
-                            .child(title),
+                            .bg(c(if screen_active { ELEVATED } else { BG }))
+                            .text_color(c(if screen_active {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.is_host() {
+                                    if let Some(host) = &this.host {
+                                        host.send(HostCommand::SetMode(RoomMode::Screen));
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                            .child(icon(
+                                "icons/monitor-up.svg",
+                                13.0,
+                                if screen_active {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .child(self.t("Screen Share", "Екран")),
                     ),
+            );
+
+        if is_host && cinema_active {
+            left = left.child(
+                div()
+                    .id("topbar-open-file")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.spawn_movie_picker();
+                    }))
+                    .child(icon("icons/folder-open.svg", 13.0, TEXT_SECONDARY))
+                    .child(self.t("Open file", "Відкрити файл")),
+            );
+        }
+
+        if let Some(title) = &self.room_state.media_title {
+            left = left.child(
+                div()
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .max_w(px(260.0))
+                    .truncate()
+                    .child(title.clone()),
+            );
+        }
+
+        let mut right = div().flex().items_center().gap(px(6.0));
+
+        if self.is_remote_viewer {
+            right = right.child(
+                div()
+                    .id("topbar-leave")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(STATUS_ERR))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_xs()
+                    .text_color(c(STATUS_ERR))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reconnect_local_host();
+                        cx.notify();
+                    }))
+                    .child(icon("icons/log-out.svg", 13.0, STATUS_ERR))
+                    .child(self.t("Leave", "Вийти")),
+            );
+        } else {
+            let join_active = self.drawer == ActiveDrawer::Join;
+            right = right.child(
+                div()
+                    .id("topbar-join")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if join_active { ACCENT } else { BORDER }))
+                    .bg(c(if join_active { ELEVATED } else { SURFACE }))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_xs()
+                    .text_color(c(if join_active { ACCENT } else { TEXT_SECONDARY }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_drawer(ActiveDrawer::Join);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        "icons/log-in.svg",
+                        13.0,
+                        if join_active { ACCENT } else { TEXT_SECONDARY },
+                    ))
+                    .child(self.t("Join", "Вхід")),
+            );
+
+            let share_active = self.drawer == ActiveDrawer::Share || tunnel_active;
+            let copy_label = match room_pin {
+                Some(pin) => format!("{}  {pin}", self.t("Copy Link", "Посилання")),
+                None => self.t("Copy Link", "Посилання").to_string(),
+            };
+            right = right.child(
+                div()
+                    .id("topbar-share")
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if share_active { ACCENT } else { BORDER }))
+                    .bg(c(if share_active { ELEVATED } else { SURFACE }))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_xs()
+                    .text_color(c(if share_active { ACCENT } else { TEXT_PRIMARY }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(ACCENT)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_drawer(ActiveDrawer::Share);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        "icons/link-2.svg",
+                        13.0,
+                        if share_active { ACCENT } else { TEXT_SECONDARY },
+                    ))
+                    .child(copy_label),
+            );
+        }
+
+        let hud_active = self.drawer == ActiveDrawer::Hud;
+        right = right
+            .child(
+                div()
+                    .id("topbar-hud")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if hud_active { ACCENT } else { BORDER }))
+                    .bg(c(if hud_active { ELEVATED } else { SURFACE }))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_xs()
+                    .text_color(c(if hud_active { ACCENT } else { TEXT_SECONDARY }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_drawer(ActiveDrawer::Hud);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        "icons/activity.svg",
+                        13.0,
+                        if hud_active { ACCENT } else { TEXT_SECONDARY },
+                    ))
+                    .child("HUD"),
             )
-            // Draggable spacer matching Arke's custom frameless titlebar
+            .child(
+                div()
+                    .id("topbar-lang")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.lang = this.config.lang.toggle();
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child(self.config.lang.code()),
+            )
+            .child(div().w(px(1.0)).h(px(16.0)).bg(c(BORDER)))
+            .child(
+                div()
+                    .id("win-min")
+                    .w(px(26.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(HOVER)))
+                    .window_control_area(WindowControlArea::Min)
+                    .child(icon("icons/minus.svg", 13.0, TEXT_SECONDARY)),
+            )
+            .child(
+                div()
+                    .id("win-max")
+                    .w(px(26.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(HOVER)))
+                    .window_control_area(WindowControlArea::Max)
+                    .child(icon("icons/square.svg", 11.0, TEXT_SECONDARY)),
+            )
+            .child(
+                div()
+                    .id("win-close")
+                    .w(px(26.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(STATUS_ERR)))
+                    .window_control_area(WindowControlArea::Close)
+                    .child(icon("icons/x.svg", 13.0, TEXT_SECONDARY)),
+            );
+
+        div()
+            .h(px(TOPBAR_HEIGHT))
+            .w_full()
+            .bg(c(SURFACE))
+            .border_b_1()
+            .border_color(c(BORDER))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(left)
             .child(
                 div()
                     .flex_1()
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
-            // Right cluster: EN/UA toggle + native window controls
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .id("lang-toggle")
-                            .px(px(7.0))
-                            .py(px(3.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(c(BORDER))
-                            .bg(c(ELEVATED))
-                            .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(HOVER)).text_color(c(TEXT_PRIMARY)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.config.lang = this.config.lang.toggle();
-                                this.config.save();
-                                cx.notify();
-                            }))
-                            .child(self.config.lang.code()),
-                    )
-                    .child(
-                        div()
-                            .id("win-min")
-                            .w(px(28.0))
-                            .h(px(26.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(HOVER)).text_color(c(TEXT_PRIMARY)))
-                            .window_control_area(WindowControlArea::Min)
-                            .child("—"),
-                    )
-                    .child(
-                        div()
-                            .id("win-max")
-                            .w(px(28.0))
-                            .h(px(26.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(HOVER)).text_color(c(TEXT_PRIMARY)))
-                            .window_control_area(WindowControlArea::Max)
-                            .child("□"),
-                    )
-                    .child(
-                        div()
-                            .id("win-close")
-                            .w(px(28.0))
-                            .h(px(26.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(STATUS_ERR)).text_color(c(TEXT_PRIMARY)))
-                            .window_control_area(WindowControlArea::Close)
-                            .child("×"),
-                    ),
-            )
+            .child(right)
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = [
-            (SidebarTab::Host, self.t("Host", "Хост")),
-            (SidebarTab::Rooms, self.t("Join", "Вхід")),
-            (SidebarTab::People, self.t("People", "Люди")),
-            (SidebarTab::Tracks, self.t("Tracks", "Дор.")),
-            (SidebarTab::Stats, self.t("Stats", "Статс")),
-            (SidebarTab::Settings, self.t("Prefs", "Опц.")),
-        ];
+    fn seek_ratio_from_x(&self, x: f32, window: &Window) -> f64 {
+        let total_w = (f32::from(window.viewport_size().width) - 28.0).max(1.0);
+        let clamped = (x - 14.0).clamp(0.0, total_w);
+        (clamped / total_w) as f64
+    }
 
-        let mut tab_row = div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(6.0))
-            .border_b_1()
-            .border_color(c(BORDER));
+    fn volume_ratio_from_x(&self, x: f32, window: &Window) -> f32 {
+        // Right cluster: 14px pad + FS(26) + gap(10) + CC(26) + gap(10) + Pct(30) + gap(7) + bar(86)
+        let win_w = f32::from(window.viewport_size().width);
+        let bar_right = win_w - 14.0 - 26.0 - 10.0 - 26.0 - 10.0 - 30.0 - 7.0;
+        let bar_left = bar_right - 86.0;
+        ((x - bar_left) / 86.0).clamp(0.0, 1.0)
+    }
 
-        for (tab, label) in tabs {
-            let active = self.sidebar_tab == tab;
-            tab_row = tab_row.child(
-                div()
-                    .id(SharedString::from(format!("tab-{label}")))
-                    .flex_1()
-                    .py(px(5.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(c(if active { ACCENT_SOFT } else { SURFACE }))
-                    .text_color(c(if active { ACCENT } else { TEXT_SECONDARY }))
-                    .hover(|s| s.bg(c(HOVER)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sidebar_tab = tab;
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
+    fn handle_mouse_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dragging_timeline {
+            let d = self.mpv.snapshot.duration;
+            if d > 0.0 {
+                self.scrub_time = d * self.seek_ratio_from_x(f32::from(ev.position.x), window);
+                cx.notify();
+            }
+        } else if self.dragging_volume {
+            let ratio = self.volume_ratio_from_x(f32::from(ev.position.x), window);
+            self.config.volume = (ratio * 100.0).round();
+            self.config.muted = self.config.volume <= 0.0;
+            self.mpv.set_volume(self.effective_volume());
+            cx.notify();
+        }
+    }
+
+    fn handle_mouse_up(
+        &mut self,
+        _ev: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dragging_timeline {
+            self.dragging_timeline = false;
+            let seek_to = self.scrub_time;
+            self.sync_engine
+                .suppress_remote_echo(Duration::from_millis(700));
+            self.send_control(PlaybackAction::Seek, seek_to);
+            cx.notify();
+        }
+        if self.dragging_volume {
+            self.dragging_volume = false;
+            self.config.save();
+            cx.notify();
+        }
+    }
+
+    /// Pixel-matched bottom transport bar with Lucide SVG icons, amber scrubber knob, and draggable volume/timeline sliders.
+    fn render_transport(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let target = if self.dragging_timeline {
+            self.scrub_time
+        } else {
+            self.current_target_time()
+        };
+        let dur = self.mpv.snapshot.duration.max(0.0);
+        let played = if dur > 0.0 {
+            (target / dur).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let buffered = if dur > 0.0 {
+            ((target + self.mpv.snapshot.cache_duration) / dur).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let vol_ratio = if self.config.muted {
+            0.0
+        } else {
+            (self.config.volume / 100.0).clamp(0.0, 1.0)
+        };
+        let tracks_active = self.drawer == ActiveDrawer::Tracks;
+
+        // Screen Share mode uses a clean LIVE bar instead of Cinema timeline/play-pause controls.
+        if self.room_state.mode == RoomMode::Screen {
+            let is_host = self.is_host();
+            let live_active = self.host_screen_active || self.mpv.is_active();
+            let live_label = self
+                .host_screen_label
+                .clone()
+                .unwrap_or_else(|| format!("{}p · {}fps · {} Mbps", self.screen_height, self.screen_fps, self.screen_bitrate_mbps));
+            return div()
+                .h(px(44.0))
+                .w_full()
+                .bg(c(SURFACE))
+                .border_t_1()
+                .border_color(c(BORDER))
+                .px(px(14.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(c(BORDER))
+                                .bg(c(BG))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(c(if live_active { STATUS_ERR } else { TEXT_MUTED })),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(c(TEXT_PRIMARY))
+                                        .child(if live_active { "LIVE" } else { "READY" }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(c(TEXT_SECONDARY))
+                                .child(live_label),
+                        )
+                        .when(is_host && live_active, |row| {
+                            row.child(
+                                div()
+                                    .id("live-bar-stop-screen")
+                                    .px(px(10.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .bg(c(STATUS_ERR))
+                                    .text_xs()
+                                    .text_color(c(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        if let Some(host) = &this.host {
+                                            host.send(HostCommand::StopScreen);
+                                        }
+                                    }))
+                                    .child(self.t("Stop", "Стоп")),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .id("live-btn-mute")
+                                        .w(px(24.0))
+                                        .h(px(24.0))
+                                        .rounded(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(c(HOVER)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.config.muted = !this.config.muted;
+                                            this.mpv.set_volume(this.effective_volume());
+                                            cx.notify();
+                                        }))
+                                        .child(icon(
+                                            if self.config.muted || self.config.volume <= 0.0 {
+                                                "icons/volume-x.svg"
+                                            } else {
+                                                "icons/volume-2.svg"
+                                            },
+                                            15.0,
+                                            TEXT_SECONDARY,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(32.0))
+                                        .text_xs()
+                                        .text_color(c(TEXT_SECONDARY))
+                                        .child(format!(
+                                            "{}%",
+                                            if self.config.muted {
+                                                0
+                                            } else {
+                                                self.config.volume.round() as u32
+                                            }
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("live-btn-fullscreen")
+                                .w(px(26.0))
+                                .h(px(24.0))
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c(HOVER)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.is_fullscreen = !this.is_fullscreen;
+                                    window.toggle_fullscreen();
+                                    cx.notify();
+                                }))
+                                .child(icon(
+                                    if self.is_fullscreen {
+                                        "icons/minimize.svg"
+                                    } else {
+                                        "icons/maximize.svg"
+                                    },
+                                    14.0,
+                                    TEXT_SECONDARY,
+                                )),
+                        ),
+                );
         }
 
-        let body = match self.sidebar_tab {
-            SidebarTab::Host => self.render_host_tab(cx).into_any_element(),
-            SidebarTab::Rooms => self.render_rooms_tab(cx).into_any_element(),
-            SidebarTab::People => self.render_people_tab().into_any_element(),
-            SidebarTab::Tracks => self.render_tracks_tab(cx).into_any_element(),
-            SidebarTab::Stats => self.render_stats_tab().into_any_element(),
-            SidebarTab::Settings => self.render_settings_tab(cx).into_any_element(),
-        };
-
         div()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
+            .h(px(TRANSPORT_HEIGHT))
+            .w_full()
             .bg(c(SURFACE))
-            .border_r_1()
+            .border_t_1()
             .border_color(c(BORDER))
+            .px(px(14.0))
+            .pt(px(8.0))
+            .pb(px(9.0))
             .flex()
             .flex_col()
-            .child(tab_row)
+            .justify_between()
+            // Interactive timeline scrubber with round amber thumb knob
             .child(
                 div()
-                    .flex_1()
-                    .p(px(12.0))
+                    .id("timeline-bar")
+                    .w_full()
+                    .h(px(12.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(body),
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            let d = this.mpv.snapshot.duration;
+                            if d > 0.0 {
+                                this.dragging_timeline = true;
+                                this.scrub_time =
+                                    d * this.seek_ratio_from_x(f32::from(ev.position.x), window);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(c(ELEVATED))
+                            .relative()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(c(BORDER_ACTIVE))
+                                    .w(gpui::relative(buffered as f32)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(c(ACCENT))
+                                    .w(gpui::relative(played as f32)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(-3.0))
+                                    .left(gpui::relative(played as f32))
+                                    .ml(px(-5.0))
+                                    .w(px(10.0))
+                                    .h(px(10.0))
+                                    .rounded_full()
+                                    .bg(c(ACCENT)),
+                            ),
+                    ),
+            )
+            // Control icons row
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("btn-play")
+                                    .w(px(28.0))
+                                    .h(px(26.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = if this.room_state.is_playing {
+                                            PlaybackAction::Pause
+                                        } else {
+                                            PlaybackAction::Play
+                                        };
+                                        this.send_control(next, this.current_target_time());
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        if self.room_state.is_playing {
+                                            "icons/pause.svg"
+                                        } else {
+                                            "icons/play.svg"
+                                        },
+                                        16.0,
+                                        TEXT_PRIMARY,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-back10")
+                                    .w(px(26.0))
+                                    .h(px(24.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.send_control(
+                                            PlaybackAction::Seek,
+                                            (this.current_target_time() - 10.0).max(0.0),
+                                        );
+                                        cx.notify();
+                                    }))
+                                    .child(icon("icons/rotate-ccw.svg", 14.0, TEXT_SECONDARY)),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-fwd10")
+                                    .w(px(26.0))
+                                    .h(px(24.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.send_control(
+                                            PlaybackAction::Seek,
+                                            this.current_target_time() + 10.0,
+                                        );
+                                        cx.notify();
+                                    }))
+                                    .child(icon("icons/rotate-cw.svg", 14.0, TEXT_SECONDARY)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .pl(px(4.0))
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child(format_timecode(target)),
+                                    )
+                                    .child(div().text_color(c(TEXT_MUTED)).child("/"))
+                                    .child(
+                                        div()
+                                            .text_color(c(TEXT_SECONDARY))
+                                            .child(format_timecode(dur)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            // Volume mute icon + clickable amber slider + knob + %
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.0))
+                                    .child(
+                                        div()
+                                            .id("btn-mute")
+                                            .w(px(24.0))
+                                            .h(px(24.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(c(HOVER)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.config.muted = !this.config.muted;
+                                                this.config.save();
+                                                this.mpv.set_volume(this.effective_volume());
+                                                cx.notify();
+                                            }))
+                                            .child(icon(
+                                                if self.config.muted {
+                                                    "icons/volume-x.svg"
+                                                } else {
+                                                    "icons/volume-2.svg"
+                                                },
+                                                15.0,
+                                                if self.config.muted {
+                                                    ACCENT
+                                                } else {
+                                                    TEXT_SECONDARY
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("volume-bar")
+                                            .w(px(86.0))
+                                            .h(px(14.0))
+                                            .flex()
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    |this, ev: &MouseDownEvent, window, cx| {
+                                                        this.dragging_volume = true;
+                                                        let ratio = this.volume_ratio_from_x(
+                                                            f32::from(ev.position.x),
+                                                            window,
+                                                        );
+                                                        this.config.volume =
+                                                            (ratio * 100.0).round();
+                                                        this.config.muted =
+                                                            this.config.volume <= 0.0;
+                                                        this.mpv
+                                                            .set_volume(this.effective_volume());
+                                                        cx.notify();
+                                                    },
+                                                ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(px(4.0))
+                                                    .rounded_full()
+                                                    .bg(c(ELEVATED))
+                                                    .relative()
+                                                    .child(
+                                                        div()
+                                                            .h_full()
+                                                            .rounded_full()
+                                                            .bg(c(ACCENT))
+                                                            .w(gpui::relative(vol_ratio)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .top(px(-3.0))
+                                                            .left(gpui::relative(vol_ratio))
+                                                            .ml(px(-5.0))
+                                                            .w(px(10.0))
+                                                            .h(px(10.0))
+                                                            .rounded_full()
+                                                            .bg(c(ACCENT)),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(30.0))
+                                            .text_xs()
+                                            .text_color(c(TEXT_SECONDARY))
+                                            .child(format!(
+                                                "{}%",
+                                                if self.config.muted {
+                                                    0
+                                                } else {
+                                                    self.config.volume.round() as u32
+                                                }
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-tracks")
+                                    .w(px(26.0))
+                                    .h(px(24.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(c(if tracks_active { ACCENT } else { SURFACE }))
+                                    .bg(c(if tracks_active { ELEVATED } else { SURFACE }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_drawer(ActiveDrawer::Tracks);
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        "icons/subtitles.svg",
+                                        15.0,
+                                        if tracks_active {
+                                            ACCENT
+                                        } else {
+                                            TEXT_SECONDARY
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-fs")
+                                    .w(px(26.0))
+                                    .h(px(24.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.is_fullscreen = !this.is_fullscreen;
+                                        window.toggle_fullscreen();
+                                        cx.notify();
+                                    }))
+                                    .child(icon(
+                                        if self.is_fullscreen {
+                                            "icons/minimize.svg"
+                                        } else {
+                                            "icons/maximize.svg"
+                                        },
+                                        15.0,
+                                        TEXT_SECONDARY,
+                                    )),
+                            ),
+                    ),
             )
     }
 
@@ -964,9 +1850,10 @@ impl CineCastApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.active_input == Some(target);
+        let selected_all = focused && self.input_select_all && !value.is_empty();
         let display = if value.is_empty() {
             placeholder.to_string()
-        } else if focused {
+        } else if focused && !selected_all {
             format!("{value}|")
         } else {
             value.to_string()
@@ -990,10 +1877,12 @@ impl CineCastApp {
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(c(if focused { ACCENT } else { BORDER }))
-                    .bg(c(BG))
+                    .bg(c(if selected_all { ACCENT_SOFT } else { BG }))
                     .text_xs()
                     .text_color(c(if value.is_empty() {
                         TEXT_MUTED
+                    } else if selected_all {
+                        ACCENT
                     } else {
                         TEXT_PRIMARY
                     }))
@@ -1001,6 +1890,7 @@ impl CineCastApp {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.active_input = Some(target);
+                        this.input_select_all = false;
                         window.focus(&this.focus_handle, cx);
                         cx.notify();
                     }))
@@ -1008,65 +1898,87 @@ impl CineCastApp {
             )
     }
 
-    fn render_host_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, body) = match self.drawer {
+            ActiveDrawer::Share => (
+                self.t("Share Room", "Поділитися кімнатою"),
+                self.render_share_panel(cx).into_any_element(),
+            ),
+            ActiveDrawer::Join => (
+                self.t("Join Room", "Увійти в кімнату"),
+                self.render_join_panel(cx).into_any_element(),
+            ),
+            ActiveDrawer::Hud => (
+                self.t("Room Telemetry", "Телеметрія кімнати"),
+                self.render_hud_panel().into_any_element(),
+            ),
+            ActiveDrawer::Tracks => (
+                self.t("Audio & Subtitles", "Аудіо та субтитри"),
+                self.render_tracks_panel(cx).into_any_element(),
+            ),
+            ActiveDrawer::None => ("", div().into_any_element()),
+        };
+
+        div()
+            .w(px(DRAWER_WIDTH))
+            .h_full()
+            .min_h_0()
+            .bg(c(SURFACE))
+            .border_l_1()
+            .border_color(c(BORDER))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(c(BORDER))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().text_color(c(TEXT_PRIMARY)).child(title))
+                    .child(
+                        div()
+                            .id("drawer-close")
+                            .w(px(22.0))
+                            .h(px(22.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(HOVER)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.drawer = ActiveDrawer::None;
+                                cx.notify();
+                            }))
+                            .child(icon("icons/x.svg", 13.0, TEXT_SECONDARY)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("drawer-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(12.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(body),
+            )
+    }
+
+    fn render_share_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(info) = self.host_info.clone() else {
             return div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(c(TEXT_SECONDARY))
-                        .child(self.t(
-                            "Host a movie directly from this window. Desktop friends stream raw HTTP Range; browser friends get lazy HLS.",
-                            "Хостіть фільм прямо з цього вікна. Десктоп-друзі дивляться без транскоду, браузер — через лінивий HLS.",
-                        )),
-                )
-                .child(
-                    div()
-                        .id("host-open-start")
-                        .py(px(8.0))
-                        .rounded(px(4.0))
-                        .bg(c(ACCENT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(c(BG))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(ACCENT_HOVER)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_hosting(true);
-                            cx.notify();
-                        }))
-                        .child(self.t("Open Movie & Host...", "Відкрити фільм і хостити...")),
-                )
-                .child(
-                    div()
-                        .id("host-start-only")
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(c(BORDER_ACTIVE))
-                        .bg(c(ELEVATED))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(c(TEXT_PRIMARY))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(HOVER)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_hosting(false);
-                            cx.notify();
-                        }))
-                        .child(self.t("Start Room Server", "Запустити сервер кімнати")),
-                );
+                .text_xs()
+                .text_color(c(TEXT_MUTED))
+                .child(self.t("Starting host server...", "Запуск сервера хоста..."));
         };
 
         let lan_url = info.primary_lan_url();
-        let lan_url_copy = lan_url.clone();
         let tunnel_active = matches!(self.host_tunnel, TunnelStatus::Active { .. });
         let tunnel_url = match &self.host_tunnel {
             TunnelStatus::Active { url } => Some(format!(
@@ -1076,19 +1988,14 @@ impl CineCastApp {
             )),
             _ => None,
         };
-        let tunnel_copy = tunnel_url.clone();
         let tunnel_btn_label = match &self.host_tunnel {
             TunnelStatus::Active { .. } => self.t("Stop Tunnel", "Зупинити тунель"),
             TunnelStatus::Starting => self.t("Starting...", "Запуск..."),
             _ => self.t("Start Public Tunnel", "Публічний тунель"),
         };
         let host_only = self.room_state.host_only_control;
-        let media_summary = self.host_media_summary.clone().unwrap_or_else(|| {
-            self.t("No movie selected yet", "Фільм ще не вибрано")
-                .to_string()
-        });
 
-        let mut container = div()
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -1097,94 +2004,55 @@ impl CineCastApp {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .bg(c(BG))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(c(STATUS_OK)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(c(TEXT_PRIMARY))
-                                    .child(format!("Port :{}", info.port)),
-                            ),
+                            .text_xs()
+                            .text_color(c(TEXT_MUTED))
+                            .child(self.t("Room PIN", "PIN кімнати")),
                     )
                     .child(
                         div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(c(BORDER_ACTIVE))
-                            .bg(c(BG))
-                            .text_xs()
+                            .text_sm()
                             .text_color(c(ACCENT))
-                            .child(format!("PIN {}", info.room_pin)),
+                            .child(info.room_pin.clone()),
                     ),
             )
             .child(
                 div()
-                    .id("host-pick-movie")
+                    .id("share-copy-lan")
                     .py(px(7.0))
                     .rounded(px(4.0))
-                    .bg(c(ACCENT))
+                    .border_1()
+                    .border_color(c(BORDER_ACTIVE))
+                    .bg(c(ELEVATED))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_xs()
-                    .text_color(c(BG))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c(ACCENT_HOVER)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_host_movie_picker();
-                        cx.notify();
-                    }))
-                    .child(self.t("Open Movie...", "Відкрити фільм...")),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(c(TEXT_SECONDARY))
-                    .truncate()
-                    .child(media_summary),
-            )
-            .child(
-                div()
-                    .pt(px(6.0))
-                    .border_t_1()
-                    .border_color(c(BORDER))
-                    .text_xs()
-                    .text_color(c(TEXT_MUTED))
-                    .child(self.t("LAN Invite Link", "Посилання LAN")),
-            )
-            .child(
-                div()
-                    .id("copy-lan")
-                    .px(px(8.0))
-                    .py(px(5.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(c(BORDER))
-                    .bg(c(ELEVATED))
-                    .text_xs()
                     .text_color(c(TEXT_PRIMARY))
-                    .truncate()
                     .cursor_pointer()
                     .hover(|s| s.border_color(c(ACCENT)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(lan_url_copy.clone()));
-                        this.status_text = this
-                            .t("Copied LAN link!", "LAN-лінк скопійовано!")
+                        cx.write_to_clipboard(ClipboardItem::new_string(lan_url.clone()));
+                        let msg = this
+                            .t("LAN link copied to clipboard", "LAN-посилання скопійовано")
                             .to_string();
+                        this.status_text = msg.clone();
+                        this.show_toast(msg);
                         cx.notify();
                     }))
                     .child(self.t("Copy LAN Link", "Копіювати LAN-лінк")),
             )
             .child(
                 div()
-                    .id("toggle-tunnel")
-                    .py(px(6.0))
+                    .id("share-tunnel-toggle")
+                    .py(px(7.0))
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(c(if tunnel_active {
@@ -1200,9 +2068,12 @@ impl CineCastApp {
                     .text_color(c(TEXT_PRIMARY))
                     .cursor_pointer()
                     .hover(|s| s.bg(c(HOVER)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(host) = &this.host {
-                            if matches!(this.host_tunnel, TunnelStatus::Active { .. }) {
+                            if matches!(
+                                this.host_tunnel,
+                                TunnelStatus::Active { .. } | TunnelStatus::Starting
+                            ) {
                                 host.send(HostCommand::StopTunnel);
                             } else {
                                 host.send(HostCommand::StartTunnel);
@@ -1213,165 +2084,96 @@ impl CineCastApp {
                     .child(tunnel_btn_label),
             );
 
-        if let Some(t_url) = tunnel_copy {
-            container = container.child(
+        if let TunnelStatus::Error { message } = &self.host_tunnel {
+            panel = panel.child(
                 div()
-                    .id("copy-tunnel")
-                    .px(px(8.0))
-                    .py(px(5.0))
+                    .text_xs()
+                    .text_color(c(STATUS_ERR))
+                    .child(message.clone()),
+            );
+        }
+
+        if let Some(t_url) = tunnel_url {
+            panel = panel.child(
+                div()
+                    .id("share-copy-tunnel")
+                    .py(px(7.0))
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(c(ACCENT))
                     .bg(c(ACCENT_SOFT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_xs()
                     .text_color(c(ACCENT))
-                    .truncate()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(t_url.clone()));
-                        this.status_text = this
-                            .t("Copied Tunnel link!", "Лінк тунелю скопійовано!")
+                        let msg = this
+                            .t(
+                                "Tunnel link copied to clipboard",
+                                "Посилання тунелю скопійовано",
+                            )
                             .to_string();
+                        this.status_text = msg.clone();
+                        this.show_toast(msg);
                         cx.notify();
                     }))
                     .child(self.t("Copy Tunnel Link", "Копіювати тунель-лінк")),
             );
         }
 
-        container
-            .child(
+        if let Some(summary) = &self.host_media_summary {
+            panel = panel.child(
                 div()
-                    .id("toggle-host-only")
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(4.0))
-                    .border_1()
+                    .pt(px(6.0))
+                    .border_t_1()
                     .border_color(c(BORDER))
-                    .bg(c(ELEVATED))
-                    .flex()
-                    .items_center()
-                    .justify_between()
                     .text_xs()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(host) = &this.host {
-                            host.send(HostCommand::SetHostOnly(!host_only));
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .text_color(c(TEXT_SECONDARY))
-                            .child(self.t("Control Policy", "Хто керує")),
-                    )
-                    .child(
-                        div()
-                            .text_color(c(if host_only { ACCENT } else { STATUS_OK }))
-                            .child(if host_only {
-                                self.t("Host only", "Лише хост")
-                            } else {
-                                self.t("Everyone", "Усі")
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .id("mode-cinema")
-                            .flex_1()
-                            .py(px(5.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(c(if self.room_state.mode == RoomMode::Cinema {
-                                ACCENT
-                            } else {
-                                BORDER
-                            }))
-                            .bg(c(if self.room_state.mode == RoomMode::Cinema {
-                                ACCENT_SOFT
-                            } else {
-                                ELEVATED
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(c(if self.room_state.mode == RoomMode::Cinema {
-                                ACCENT
-                            } else {
-                                TEXT_SECONDARY
-                            }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(host) = &this.host {
-                                    host.send(HostCommand::SetMode(RoomMode::Cinema));
-                                }
-                                cx.notify();
-                            }))
-                            .child(self.t("Cinema", "Кіно")),
-                    )
-                    .child(
-                        div()
-                            .id("mode-screen")
-                            .flex_1()
-                            .py(px(5.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(c(if self.room_state.mode == RoomMode::Screen {
-                                ACCENT
-                            } else {
-                                BORDER
-                            }))
-                            .bg(c(if self.room_state.mode == RoomMode::Screen {
-                                ACCENT_SOFT
-                            } else {
-                                ELEVATED
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(c(if self.room_state.mode == RoomMode::Screen {
-                                ACCENT
-                            } else {
-                                TEXT_SECONDARY
-                            }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(host) = &this.host {
-                                    host.send(HostCommand::SetMode(RoomMode::Screen));
-                                }
-                                cx.notify();
-                            }))
-                            .child(self.t("Screen", "Екран")),
-                    ),
-            )
-            .child(
-                div()
-                    .id("host-stop")
-                    .py(px(5.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(c(BORDER))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .text_color(c(TEXT_MUTED))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(c(STATUS_ERR)).border_color(c(STATUS_ERR)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.stop_hosting();
-                        cx.notify();
-                    }))
-                    .child(self.t("Stop Host Server", "Зупинити хост")),
-            )
+                    .text_color(c(TEXT_SECONDARY))
+                    .child(summary.clone()),
+            );
+        }
+
+        panel.child(
+            div()
+                .id("share-policy-toggle")
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(c(BORDER))
+                .bg(c(ELEVATED))
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_xs()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(host) = &this.host {
+                        host.send(HostCommand::SetHostOnly(!host_only));
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_color(c(TEXT_SECONDARY))
+                        .child(self.t("Controls", "Хто керує")),
+                )
+                .child(
+                    div()
+                        .text_color(c(if host_only { ACCENT } else { STATUS_OK }))
+                        .child(if host_only {
+                            self.t("Host only", "Лише хост")
+                        } else {
+                            self.t("Everyone", "Усі")
+                        }),
+                ),
+        )
     }
 
-    fn render_rooms_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_join_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut recent_list = div().flex().flex_col().gap(px(4.0));
         for (idx, room) in self.config.recent_rooms.iter().enumerate() {
             let url_clone = room.url.clone();
@@ -1391,53 +2193,12 @@ impl CineCastApp {
                     .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.url_input = url_clone.clone();
-                        this.connect();
+                        this.connect_remote();
                         cx.notify();
                     }))
                     .child(room.label.clone()),
             );
         }
-
-        let action_btn = if self.authenticated {
-            div()
-                .id("btn-leave")
-                .py(px(7.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(c(BORDER_ACTIVE))
-                .bg(c(ELEVATED))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .text_color(c(TEXT_PRIMARY))
-                .cursor_pointer()
-                .hover(|s| s.bg(c(HOVER)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.disconnect();
-                    cx.notify();
-                }))
-                .child(self.t("Leave Room", "Вийти з кімнати"))
-        } else {
-            div()
-                .id("btn-connect")
-                .py(px(7.0))
-                .rounded(px(4.0))
-                .bg(c(ACCENT))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .text_color(c(BG))
-                .cursor_pointer()
-                .hover(|s| s.bg(c(ACCENT_HOVER)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.active_input = None;
-                    this.connect();
-                    cx.notify();
-                }))
-                .child(self.t("Connect to Room", "Увійти в кімнату"))
-        };
 
         div()
             .flex()
@@ -1453,7 +2214,7 @@ impl CineCastApp {
             ))
             .child(self.render_input_box(
                 "input-pin",
-                self.t("Room PIN (optional)", "PIN кімнати (опц.)"),
+                self.t("Room PIN (optional)", "PIN (опц.)"),
                 &self.pin_input,
                 "0000",
                 TextFieldTarget::Pin,
@@ -1467,7 +2228,32 @@ impl CineCastApp {
                 TextFieldTarget::Name,
                 cx,
             ))
-            .child(action_btn)
+            .child(
+                div()
+                    .id("join-connect-btn")
+                    .py(px(7.0))
+                    .rounded(px(4.0))
+                    .bg(c(ACCENT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(BG))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(ACCENT_HOVER)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_input = None;
+                        this.connect_remote();
+                        cx.notify();
+                    }))
+                    .child(self.t("Connect", "Підключитися")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .child(self.status_text.clone()),
+            )
             .child(
                 div()
                     .pt(px(6.0))
@@ -1480,59 +2266,105 @@ impl CineCastApp {
             .child(recent_list)
     }
 
-    fn render_people_tab(&self) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap(px(6.0));
-        if self.participants.is_empty() {
-            list = list.child(
+    fn stat_row(&self, key: &str, val: String) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .py(px(4.0))
+            .border_b_1()
+            .border_color(c(BORDER))
+            .child(
                 div()
                     .text_xs()
                     .text_color(c(TEXT_MUTED))
-                    .child(self.t("No participants yet", "Поки нікого немає")),
-            );
-        } else {
-            for p in &self.participants {
-                let dot = match p.sync_status {
-                    SyncStatus::Synced => STATUS_OK,
-                    SyncStatus::Buffering => STATUS_WARN,
-                    SyncStatus::Drifting => STATUS_ERR,
-                };
-                let ping = p
-                    .ping_ms
-                    .map(|v| format!("{v} ms"))
-                    .unwrap_or_else(|| "—".into());
-                let is_self = self.peer_id.as_deref() == Some(p.id.as_str());
-                let label = if is_self {
-                    format!("{} (you)", p.display_name)
-                } else {
-                    p.display_name.clone()
-                };
-                list = list.child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(c(BORDER))
-                        .bg(c(ELEVATED))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(c(dot)))
-                                .child(div().text_xs().text_color(c(TEXT_PRIMARY)).child(label)),
-                        )
-                        .child(div().text_xs().text_color(c(TEXT_SECONDARY)).child(ping)),
-                );
-            }
-        }
-        list
+                    .child(key.to_string()),
+            )
+            .child(div().text_xs().text_color(c(TEXT_PRIMARY)).child(val))
     }
 
-    fn render_tracks_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_hud_panel(&self) -> impl IntoElement {
+        let mut people = div().flex().flex_col().gap(px(5.0));
+        for p in &self.participants {
+            let dot = match p.sync_status {
+                SyncStatus::Synced => STATUS_OK,
+                SyncStatus::SoftSync | SyncStatus::Buffering => STATUS_WARN,
+                SyncStatus::Drift => STATUS_ERR,
+            };
+            let ping = p
+                .ping_ms
+                .map(|v| format!("{v} ms"))
+                .unwrap_or_else(|| "—".into());
+            let is_self = self.peer_id.as_deref() == Some(p.id.as_str());
+            let label = if is_self {
+                format!("{} (you)", p.display_name)
+            } else {
+                p.display_name.clone()
+            };
+            people = people.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .bg(c(BG))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(c(dot)))
+                            .child(div().text_xs().text_color(c(TEXT_PRIMARY)).child(label)),
+                    )
+                    .child(div().text_xs().text_color(c(TEXT_SECONDARY)).child(ping)),
+            );
+        }
+
+        let snap = &self.mpv.snapshot;
+        let res = if snap.width > 0 {
+            format!("{}x{}", snap.width, snap.height)
+        } else {
+            "—".into()
+        };
+        let fps = if snap.fps > 0.0 {
+            format!("{:.2} fps", snap.fps)
+        } else {
+            "—".into()
+        };
+        let hw = snap.hwdec.clone().unwrap_or_else(|| "sw".into());
+        let ping = self
+            .sync_engine
+            .best_rtt_ms
+            .map(|v| format!("{v} ms"))
+            .unwrap_or_else(|| "—".into());
+
+        div().flex().flex_col().gap(px(10.0)).child(people).child(
+            div()
+                .pt(px(6.0))
+                .border_t_1()
+                .border_color(c(BORDER))
+                .flex()
+                .flex_col()
+                .child(self.stat_row(self.t("Resolution", "Роздільність"), res))
+                .child(self.stat_row("FPS", fps))
+                .child(self.stat_row(self.t("HW Decode", "GPU декод"), hw))
+                .child(self.stat_row(
+                    self.t("Cache", "Буфер"),
+                    format!("{:.1} s", snap.cache_duration),
+                ))
+                .child(self.stat_row("Ping", ping))
+                .child(self.stat_row(
+                    self.t("Drift", "Розсинхрон"),
+                    format!("{:+} ms", self.last_drift_ms),
+                )),
+        )
+    }
+
+    fn render_tracks_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut audio_box = div().flex().flex_col().gap(px(4.0));
         let mut sub_box = div().flex().flex_col().gap(px(4.0));
 
@@ -1590,12 +2422,12 @@ impl CineCastApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .text_xs()
                     .text_color(c(TEXT_MUTED))
-                    .child(self.t("Audio Tracks (local)", "Аудіодоріжки (локально)")),
+                    .child(self.t("Audio (local)", "Аудіо (локально)")),
             )
             .child(audio_box)
             .child(
@@ -1643,7 +2475,7 @@ impl CineCastApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(HOVER)))
                     .on_click(cx.listener(|this, _, _, _| {
-                        this.load_external_subtitle();
+                        this.spawn_subtitle_picker();
                     }))
                     .child(self.t("Load .srt / .vtt", "Завантажити .srt / .vtt")),
             )
@@ -1706,485 +2538,116 @@ impl CineCastApp {
                             .child("+0.5s"),
                     ),
             )
-    }
-
-    fn stat_row(&self, key: &str, val: String) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .py(px(4.0))
-            .border_b_1()
-            .border_color(c(BORDER))
             .child(
                 div()
-                    .text_xs()
-                    .text_color(c(TEXT_MUTED))
-                    .child(key.to_string()),
-            )
-            .child(div().text_xs().text_color(c(TEXT_PRIMARY)).child(val))
-    }
-
-    fn render_stats_tab(&self) -> impl IntoElement {
-        let snap = &self.mpv.snapshot;
-        let res = if snap.width > 0 {
-            format!("{}x{}", snap.width, snap.height)
-        } else {
-            "—".into()
-        };
-        let fps = if snap.fps > 0.0 {
-            format!("{:.2} fps", snap.fps)
-        } else {
-            "—".into()
-        };
-        let hw = snap.hwdec.clone().unwrap_or_else(|| "sw".into());
-        let ping = self
-            .sync_engine
-            .best_rtt_ms
-            .map(|v| format!("{v} ms"))
-            .unwrap_or_else(|| "—".into());
-
-        div()
-            .flex()
-            .flex_col()
-            .child(self.stat_row(self.t("Resolution", "Роздільність"), res))
-            .child(self.stat_row("FPS", fps))
-            .child(self.stat_row(self.t("HW Decode", "GPU декод"), hw))
-            .child(self.stat_row(
-                self.t("Buffer Cache", "Буфер"),
-                format!("{:.1} s", snap.cache_duration),
-            ))
-            .child(self.stat_row("Ping", ping))
-            .child(self.stat_row(
-                self.t("Sync Drift", "Розсинхрон"),
-                format!("{:+} ms", self.last_drift_ms),
-            ))
-            .child(self.stat_row(
-                self.t("NTP Offset", "Зсув NTP"),
-                format!("{:+} ms", self.sync_engine.clock_offset_ms),
-            ))
-    }
-
-    fn render_settings_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mpv_label = self
-            .mpv_path
-            .clone()
-            .unwrap_or_else(|| self.t("Not found", "Не знайдено").to_string());
-
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .id("pref-hwdec")
-                    .px(px(8.0))
-                    .py(px(6.0))
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(c(BORDER))
+                    .id("pick-libmpv-btn")
+                    .py(px(5.0))
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(c(BORDER))
-                    .bg(c(ELEVATED))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.config.hwdec_enabled = !this.config.hwdec_enabled;
-                        this.config.save();
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(c(TEXT_PRIMARY))
-                            .child(self.t("Hardware Decoding", "Апаратне декодування")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(c(if self.config.hwdec_enabled {
-                                STATUS_OK
-                            } else {
-                                TEXT_MUTED
-                            }))
-                            .child(if self.config.hwdec_enabled {
-                                "ON"
-                            } else {
-                                "OFF"
-                            }),
-                    ),
-            )
-            .child(div().text_xs().text_color(c(TEXT_MUTED)).child("mpv.exe"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(c(TEXT_SECONDARY))
-                    .truncate()
-                    .child(mpv_label),
-            )
-            .child(
-                div()
-                    .id("pick-mpv")
-                    .py(px(6.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(c(BORDER_ACTIVE))
-                    .bg(c(ELEVATED))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_xs()
-                    .text_color(c(TEXT_PRIMARY))
+                    .text_color(c(TEXT_MUTED))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(HOVER)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.pick_mpv_binary();
-                        cx.notify();
+                    .hover(|s| s.text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.spawn_libmpv_picker();
                     }))
-                    .child(self.t("Select mpv.exe...", "Вибрати mpv.exe...")),
+                    .child(self.t("Select libmpv-2.dll...", "Вибрати libmpv-2.dll...")),
             )
-    }
-
-    fn render_transport(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let target = self.current_target_time();
-        let dur = self.mpv.snapshot.duration.max(0.0);
-        let progress = if dur > 0.0 {
-            (target / dur).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let buffered = if dur > 0.0 {
-            ((target + self.mpv.snapshot.cache_duration) / dur).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-
-        div()
-            .h(px(TRANSPORT_HEIGHT))
-            .w_full()
-            .bg(c(SURFACE))
-            .border_t_1()
-            .border_color(c(BORDER))
-            .flex()
-            .flex_col()
-            .justify_between()
-            .px(px(14.0))
-            .py(px(8.0))
-            // Thin progress + buffer bar
-            .child(
-                div()
-                    .w_full()
-                    .h(px(5.0))
-                    .rounded_full()
-                    .bg(c(ELEVATED))
-                    .relative()
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(c(BORDER_ACTIVE))
-                            .w(gpui::relative(buffered as f32)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .h_full()
-                            .rounded_full()
-                            .bg(c(ACCENT))
-                            .w(gpui::relative(progress as f32)),
-                    ),
-            )
-            // Control buttons row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .id("btn-play")
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .bg(c(ACCENT))
-                                    .text_xs()
-                                    .text_color(c(BG))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(c(ACCENT_HOVER)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = if this.room_state.is_playing {
-                                            PlaybackAction::Pause
-                                        } else {
-                                            PlaybackAction::Play
-                                        };
-                                        this.send_control(next, this.current_target_time());
-                                        cx.notify();
-                                    }))
-                                    .child(if self.room_state.is_playing {
-                                        self.t("Pause", "Пауза")
-                                    } else {
-                                        self.t("Play", "Грати")
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-back10")
-                                    .px(px(7.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(c(BORDER))
-                                    .bg(c(ELEVATED))
-                                    .text_xs()
-                                    .text_color(c(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.send_control(
-                                            PlaybackAction::Seek,
-                                            (this.current_target_time() - 10.0).max(0.0),
-                                        );
-                                        cx.notify();
-                                    }))
-                                    .child("-10s"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-fwd10")
-                                    .px(px(7.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(c(BORDER))
-                                    .bg(c(ELEVATED))
-                                    .text_xs()
-                                    .text_color(c(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.send_control(
-                                            PlaybackAction::Seek,
-                                            this.current_target_time() + 10.0,
-                                        );
-                                        cx.notify();
-                                    }))
-                                    .child("+10s"),
-                            )
-                            .child(
-                                div()
-                                    .pl(px(6.0))
-                                    .text_xs()
-                                    .text_color(c(TEXT_PRIMARY))
-                                    .child(format!(
-                                        "{} / {}",
-                                        format_timecode(target),
-                                        format_timecode(dur)
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .id("btn-goto")
-                                    .px(px(7.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(c(BORDER))
-                                    .bg(c(ELEVATED))
-                                    .text_xs()
-                                    .text_color(c(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.jump_modal_open = true;
-                                        this.active_input = Some(TextFieldTarget::JumpTime);
-                                        window.focus(&this.focus_handle, cx);
-                                        cx.notify();
-                                    }))
-                                    .child("Ctrl+G"),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-mute")
-                                    .px(px(7.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(c(BORDER))
-                                    .bg(c(ELEVATED))
-                                    .text_xs()
-                                    .text_color(c(if self.config.muted {
-                                        ACCENT
-                                    } else {
-                                        TEXT_SECONDARY
-                                    }))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.config.muted = !this.config.muted;
-                                        this.config.save();
-                                        this.mpv.set_volume(this.effective_volume());
-                                        cx.notify();
-                                    }))
-                                    .child(if self.config.muted {
-                                        "Muted".to_string()
-                                    } else {
-                                        format!("{}%", self.config.volume.round() as u32)
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-fs")
-                                    .px(px(7.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
-                                    .border_1()
-                                    .border_color(c(BORDER))
-                                    .bg(c(ELEVATED))
-                                    .text_xs()
-                                    .text_color(c(TEXT_SECONDARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.is_fullscreen = !this.is_fullscreen;
-                                        window.toggle_fullscreen();
-                                        cx.notify();
-                                    }))
-                                    .child("FS"),
-                            ),
-                    ),
-            )
-    }
-
-    fn render_status_bar(&self) -> impl IntoElement {
-        let mode_label = match self.room_state.mode {
-            RoomMode::Cinema => self.t("Cinema", "Кіно"),
-            RoomMode::Screen => self.t("Screen Share", "Екран"),
-        };
-        let hw = self.mpv.snapshot.hwdec.as_deref().unwrap_or("—");
-        let ping = self
-            .sync_engine
-            .best_rtt_ms
-            .map(|v| format!("{v} ms"))
-            .unwrap_or_else(|| "—".into());
-
-        div()
-            .h(px(STATUS_BAR_HEIGHT))
-            .w_full()
-            .bg(c(BG))
-            .border_t_1()
-            .border_color(c(BORDER))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_xs()
-            .text_color(c(TEXT_MUTED))
-            .child(format!(
-                "{mode_label}  ·  hwdec: {hw}  ·  {}",
-                self.status_text
-            ))
-            .child(format!(
-                "cache: {:.1}s  ·  ping: {ping}  ·  drift: {:+}ms",
-                self.mpv.snapshot.cache_duration, self.last_drift_ms
-            ))
     }
 
     fn render_stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.jump_modal_open {
-            return div()
-                .flex_1()
-                .bg(c(BG))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(340.0))
-                        .p(px(16.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(c(BORDER_ACTIVE))
-                        .bg(c(SURFACE))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(c(TEXT_PRIMARY))
-                                .child(self.t("Jump to Time", "Перейти до часу")),
-                        )
-                        .child(self.render_input_box(
-                            "input-jump",
-                            self.t(
-                                "Format: 1:45:00, 12:30 or seconds",
-                                "Формат: 1:45:00, 12:30 або секунди",
-                            ),
-                            &self.jump_input,
-                            "1:45:00",
-                            TextFieldTarget::JumpTime,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .id("jump-cancel")
-                                        .px(px(10.0))
-                                        .py(px(5.0))
-                                        .rounded(px(4.0))
-                                        .border_1()
-                                        .border_color(c(BORDER))
-                                        .text_xs()
-                                        .text_color(c(TEXT_SECONDARY))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.jump_modal_open = false;
-                                            this.active_input = None;
-                                            cx.notify();
-                                        }))
-                                        .child(self.t("Cancel", "Скасувати")),
-                                )
-                                .child(
-                                    div()
-                                        .id("jump-go")
-                                        .px(px(12.0))
-                                        .py(px(5.0))
-                                        .rounded(px(4.0))
-                                        .bg(c(ACCENT))
-                                        .text_xs()
-                                        .text_color(c(BG))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(sec) =
-                                                parse_timestamp_input(&this.jump_input)
-                                            {
-                                                this.send_control(PlaybackAction::Seek, sec);
-                                            }
-                                            this.jump_input.clear();
-                                            this.jump_modal_open = false;
-                                            this.active_input = None;
-                                            cx.notify();
-                                        }))
-                                        .child(self.t("Jump", "Перейти")),
-                                ),
-                        ),
-                );
-        }
-
         if self.authenticated && self.room_state.mode == RoomMode::Screen {
-            let invite = self.invite_url.clone().unwrap_or_default();
+            let is_host = self.is_host();
+            let screen_active = self.host_screen_active;
+            let screen_label = self.host_screen_label.clone();
+
+            // When native screen capture is live (or viewer received frames), show it full-bleed inside GPUI!
+            if screen_active || !is_host {
+                if let Some(frame) = &self.mpv.latest_frame {
+                    return div()
+                        .relative()
+                        .flex_1()
+                        .h_full()
+                        .bg(c(BG))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(Arc::clone(frame))
+                                .w_full()
+                                .h_full()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(12.0))
+                                .right(px(12.0))
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(c(BORDER_ACTIVE))
+                                .bg(c(SURFACE))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(c(STATUS_OK)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(c(TEXT_PRIMARY))
+                                        .child(screen_label.unwrap_or_else(|| "LIVE".into())),
+                                )
+                                .when(is_host, |el| {
+                                    el.child(
+                                        div()
+                                            .id("stop-native-screen-overlay")
+                                            .px(px(8.0))
+                                            .py(px(3.0))
+                                            .rounded(px(4.0))
+                                            .bg(c(STATUS_ERR))
+                                            .text_xs()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                if let Some(host) = &this.host {
+                                                    host.send(HostCommand::StopScreen);
+                                                }
+                                            }))
+                                            .child(self.t("Stop", "Стоп")),
+                                    )
+                                }),
+                        );
+                }
+            }
+
+            let browser_url = if is_host {
+                if let Some(info) = &self.host_info {
+                    format!(
+                        "http://127.0.0.1:{}/?hostToken={}",
+                        info.port, info.host_token
+                    )
+                } else {
+                    self.invite_url.clone().unwrap_or_default()
+                }
+            } else {
+                self.invite_url.clone().unwrap_or_default()
+            };
+            let current_source = self.screen_source.clone();
+            let current_height = self.screen_height;
+            let current_fps = self.screen_fps;
+            let current_bitrate = self.screen_bitrate_mbps;
+            let windows = self.screen_windows.clone();
+
             return div()
                 .flex_1()
                 .bg(c(BG))
@@ -2193,6 +2656,7 @@ impl CineCastApp {
                 .justify_center()
                 .child(
                     div()
+                        .w(px(460.0))
                         .p(px(20.0))
                         .rounded(px(6.0))
                         .border_1()
@@ -2200,40 +2664,308 @@ impl CineCastApp {
                         .bg(c(SURFACE))
                         .flex()
                         .flex_col()
-                        .items_center()
-                        .gap(px(10.0))
+                        .gap(px(12.0))
                         .child(
-                            div().text_sm().text_color(c(TEXT_PRIMARY)).child(
-                                self.t("Screen Share is active", "Активна трансляція екрана"),
+                            div().flex().items_center().justify_between().child(
+                                div().text_sm().text_color(c(TEXT_PRIMARY)).child(
+                                    if screen_active {
+                                        self.t("Native Screen Capture is LIVE", "Нативна трансляція екрана ЙДЕ")
+                                    } else {
+                                        self.t("Screen Share", "Трансляція екрана")
+                                    },
+                                ),
                             ),
                         )
-                        .child(div().text_xs().text_color(c(TEXT_SECONDARY)).child(self.t(
-                            "Watch the 60fps WebRTC stream directly in your browser.",
-                            "Дивіться WebRTC-потік 60fps прямо у браузері.",
-                        )))
+                        .when_some(screen_label, |el, lbl| {
+                            el.child(div().text_xs().text_color(c(STATUS_OK)).child(lbl))
+                        })
+                        .when(is_host && !screen_active, |card| {
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(c(TEXT_SECONDARY))
+                                                    .child(self.t("Source", "Джерело")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("refresh-windows")
+                                                    .text_xs()
+                                                    .text_color(c(ACCENT))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.screen_windows =
+                                                            crate::core::host::list_open_windows();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(self.t("Refresh", "Оновити")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("screen-source-list")
+                                            .max_h(px(120.0))
+                                            .overflow_y_scroll()
+                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(c(BORDER))
+                                            .bg(c(BG))
+                                            .p(px(4.0))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child({
+                                                let selected = current_source == "desktop";
+                                                div()
+                                                    .id("src-desktop")
+                                                    .px(px(8.0))
+                                                    .py(px(5.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(c(if selected { ELEVATED } else { BG }))
+                                                    .border_1()
+                                                    .border_color(c(if selected { ACCENT } else { BG }))
+                                                    .text_xs()
+                                                    .text_color(c(if selected { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.screen_source = "desktop".to_string();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(self.t("Full Screen (DXGI)", "Весь екран (DXGI)"))
+                                            })
+                                            .children(windows.into_iter().enumerate().map(|(idx, title)| {
+                                                let val = format!("window:{title}");
+                                                let selected = current_source == val;
+                                                let short = if title.chars().count() > 48 {
+                                                    format!("{}...", title.chars().take(48).collect::<String>())
+                                                } else {
+                                                    title.clone()
+                                                };
+                                                div()
+                                                    .id(("src-win", idx))
+                                                    .px(px(8.0))
+                                                    .py(px(5.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(c(if selected { ELEVATED } else { BG }))
+                                                    .border_1()
+                                                    .border_color(c(if selected { ACCENT } else { BG }))
+                                                    .text_xs()
+                                                    .text_color(c(if selected { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.screen_source = val.clone();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(short)
+                                            })),
+                                    ),
+                            )
+                            // Resolution / FPS / Bitrate pills
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div().flex().items_center().gap(px(4.0)).children(
+                                            [720u32, 1080u32, 1440u32].into_iter().map(|h| {
+                                                let active = current_height == h;
+                                                div()
+                                                    .id(("res-pill", h as usize))
+                                                    .px(px(8.0))
+                                                    .py(px(4.0))
+                                                    .rounded(px(4.0))
+                                                    .border_1()
+                                                    .border_color(c(if active { ACCENT } else { BORDER }))
+                                                    .bg(c(if active { ELEVATED } else { BG }))
+                                                    .text_xs()
+                                                    .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.screen_height = h;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(format!("{h}p"))
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        div().flex().items_center().gap(px(4.0)).children(
+                                            [30u32, 60u32].into_iter().map(|f| {
+                                                let active = current_fps == f;
+                                                div()
+                                                    .id(("fps-pill", f as usize))
+                                                    .px(px(8.0))
+                                                    .py(px(4.0))
+                                                    .rounded(px(4.0))
+                                                    .border_1()
+                                                    .border_color(c(if active { ACCENT } else { BORDER }))
+                                                    .bg(c(if active { ELEVATED } else { BG }))
+                                                    .text_xs()
+                                                    .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.screen_fps = f;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(format!("{f} fps"))
+                                            }),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                div().flex().items_center().justify_between().gap(px(8.0)).child(
+                                    div().text_xs().text_color(c(TEXT_SECONDARY)).child(
+                                        self.t("Max bitrate", "Макс. бітрейт"),
+                                    ),
+                                ).child(
+                                    div().flex().items_center().gap(px(4.0)).children(
+                                        [4u32, 6u32, 10u32, 12u32].into_iter().map(|b| {
+                                            let active = current_bitrate == b;
+                                            div()
+                                                .id(("br-pill", b as usize))
+                                                .px(px(8.0))
+                                                .py(px(4.0))
+                                                .rounded(px(4.0))
+                                                .border_1()
+                                                .border_color(c(if active { ACCENT } else { BORDER }))
+                                                .bg(c(if active { ELEVATED } else { BG }))
+                                                .text_xs()
+                                                .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.screen_bitrate_mbps = b;
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("{b}M"))
+                                        }),
+                                    ),
+                                ),
+                            )
+                        })
+                        .when(!is_host, |card| {
+                            card.child(div().text_xs().text_color(c(TEXT_SECONDARY)).child(self.t(
+                                "Open the live stream in your browser or wait for host capture.",
+                                "Відкрийте трансляцію в браузері або зачекайте на старт від хоста.",
+                            )))
+                        })
                         .child(
                             div()
-                                .id("open-browser")
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded(px(4.0))
-                                .bg(c(ACCENT))
-                                .text_xs()
-                                .text_color(c(BG))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |_, _, _, _| {
-                                    if !invite.is_empty() {
-                                        let _ = open::that(&invite);
-                                    }
-                                }))
-                                .child(self.t("Open in Browser", "Відкрити у браузері")),
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .when(is_host, |row| {
+                                    let src = current_source.clone();
+                                    row.child(
+                                        div()
+                                            .id("toggle-native-screen")
+                                            .px(px(14.0))
+                                            .py(px(6.0))
+                                            .rounded(px(4.0))
+                                            .bg(c(if screen_active { STATUS_ERR } else { ACCENT }))
+                                            .text_xs()
+                                            .text_color(c(if screen_active { TEXT_PRIMARY } else { BG }))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, _| {
+                                                if let Some(host) = &this.host {
+                                                    if screen_active {
+                                                        host.send(HostCommand::StopScreen);
+                                                    } else {
+                                                        host.send(HostCommand::StartScreen {
+                                                            height: current_height,
+                                                            fps: current_fps,
+                                                            bitrate_mbps: current_bitrate,
+                                                            source: src.clone(),
+                                                        });
+                                                    }
+                                                }
+                                            }))
+                                            .child(if screen_active {
+                                                self.t("Stop Capture", "Зупинити")
+                                            } else {
+                                                self.t("Start Screen Capture", "Захопити екран")
+                                            }),
+                                    )
+                                })
+                                .when(!is_host, |row| {
+                                    row.child(
+                                        div()
+                                            .id("retry-native-screen")
+                                            .px(px(14.0))
+                                            .py(px(6.0))
+                                            .rounded(px(4.0))
+                                            .bg(c(ACCENT))
+                                            .text_xs()
+                                            .text_color(c(BG))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.viewer_screen_loaded = false;
+                                                if let Some(base_url) = this.base_url.clone() {
+                                                    let stream_url =
+                                                        format!("{base_url}/api/screen/stream.ts");
+                                                    let _ = this.mpv.open(
+                                                        &stream_url,
+                                                        0.0,
+                                                        false,
+                                                        this.effective_volume(),
+                                                        true,
+                                                    );
+                                                    this.viewer_screen_loaded = true;
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(self.t("Watch / Retry", "Дивитись / Оновити")),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("open-browser")
+                                        .px(px(14.0))
+                                        .py(px(6.0))
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(c(BORDER_ACTIVE))
+                                        .bg(c(ELEVATED))
+                                        .text_xs()
+                                        .text_color(c(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |_, _, _, _| {
+                                            if !browser_url.is_empty() {
+                                                let _ = open::that(&browser_url);
+                                            }
+                                        }))
+                                        .child(self.t("Open in Browser (WebRTC)", "Браузер (WebRTC)")),
+                                ),
                         ),
                 );
         }
 
-        if self.mpv.is_running() {
-            // Pure dark canvas behind the embedded Win32 mpv child HWND.
-            return div().flex_1().bg(c(BG));
+        // Pure in-process libmpv BGRA texture rendered directly inside GPUI's DirectX 11 pipeline!
+        if let Some(frame) = &self.mpv.latest_frame {
+            return div()
+                .flex_1()
+                .h_full()
+                .bg(c(BG))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    img(Arc::clone(frame))
+                        .w_full()
+                        .h_full()
+                        .object_fit(ObjectFit::Contain),
+                );
         }
 
         div()
@@ -2247,17 +2979,64 @@ impl CineCastApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(12.0))
+                    .child(div().text_sm().text_color(c(TEXT_PRIMARY)).child(self.t(
+                        "Drop or open a movie to start watching",
+                        "Відкрий фільм, щоб почати перегляд",
+                    )))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(c(TEXT_PRIMARY))
-                            .child("CineCast GPUI Desktop"),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("empty-open")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded(px(4.0))
+                                    .bg(c(ACCENT))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_xs()
+                                    .text_color(c(BG))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(ACCENT_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        this.spawn_movie_picker();
+                                    }))
+                                    .child(icon("icons/folder-open.svg", 13.0, BG))
+                                    .child(self.t("Open Movie...", "Відкрити фільм...")),
+                            )
+                            .child(
+                                div()
+                                    .id("empty-join")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(c(BORDER_ACTIVE))
+                                    .bg(c(SURFACE))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_xs()
+                                    .text_color(c(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(c(HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.drawer = ActiveDrawer::Join;
+                                        cx.notify();
+                                    }))
+                                    .child(icon("icons/log-in.svg", 13.0, TEXT_PRIMARY))
+                                    .child(self.t("Join Room", "Увійти в кімнату")),
+                            ),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(c(TEXT_SECONDARY))
+                            .text_color(c(TEXT_MUTED))
                             .child(self.status_text.clone()),
                     ),
             )
@@ -2266,70 +3045,83 @@ impl CineCastApp {
 
 impl Render for CineCastApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let hwnd = extract_hwnd(window);
-        self.tick_workers(hwnd);
-
-        // Keep embedded mpv child HWND tightly synced to the reserved video rect.
-        if self.mpv.is_running()
-            && !self.jump_modal_open
-            && self.room_state.mode == RoomMode::Cinema
-        {
-            let size = window.viewport_size();
-            let scale = window.scale_factor();
-            let left = if self.config.sidebar_open {
-                SIDEBAR_WIDTH
-            } else {
-                0.0
-            };
-            let top = TITLEBAR_HEIGHT;
-            let width = (f32::from(size.width) - left).max(1.0);
-            let height =
-                (f32::from(size.height) - TITLEBAR_HEIGHT - TRANSPORT_HEIGHT - STATUS_BAR_HEIGHT)
-                    .max(1.0);
-
-            self.mpv.update_bounds(
-                (left * scale) as i32,
-                (top * scale) as i32,
-                (width * scale) as i32,
-                (height * scale) as i32,
-            );
+        if !self.initial_focus_done {
+            self.initial_focus_done = true;
+            window.focus(&self.focus_handle, cx);
         }
 
-        let mut middle = div().flex_1().w_full().flex().overflow_hidden();
-        if self.config.sidebar_open {
-            middle = middle.child(self.render_sidebar(cx));
+        // Release superseded video frame textures from GPUI's atlas immediately.
+        for old in self.pending_drop_images.drain(..) {
+            let _ = window.drop_image(old);
         }
+        self.pending_drop_images.shrink_to(4);
+
+        // Keep libmpv render buffer matched to the video viewport size (aspect-friendly).
+        let vp = window.viewport_size();
+        let right_inset = if self.drawer != ActiveDrawer::None {
+            DRAWER_WIDTH
+        } else {
+            0.0
+        };
+        let target_w = (f32::from(vp.width) - right_inset).max(320.0) as u32;
+        let target_h = (f32::from(vp.height) - TOPBAR_HEIGHT - TRANSPORT_HEIGHT).max(180.0) as u32;
+        self.mpv.set_render_size(target_w, target_h);
+
+        let mut middle = div().flex_1().min_h_0().w_full().flex().overflow_hidden();
         middle = middle.child(self.render_stage(cx));
+        if self.drawer != ActiveDrawer::None {
+            middle = middle.child(self.render_drawer(cx));
+        }
 
-        div()
+        let mut root = div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .relative()
             .w_full()
             .h_full()
             .bg(c(BG))
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(self.render_titlebar(cx))
+            .child(self.render_topbar(cx))
             .child(middle)
-            .child(self.render_transport(cx))
-            .child(self.render_status_bar())
+            .child(self.render_transport(cx));
+
+        if let Some((msg, expires)) = &self.toast {
+            if Instant::now() < *expires {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .bottom(px(TRANSPORT_HEIGHT + 14.0))
+                        .right(px(16.0))
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(c(STATUS_OK))
+                        .bg(c(ELEVATED))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_xs()
+                        .text_color(c(TEXT_PRIMARY))
+                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(c(STATUS_OK)))
+                        .child(msg.clone()),
+                );
+            }
+        }
+
+        root
     }
 }
 
 impl Drop for CineCastApp {
     fn drop(&mut self) {
-        self.mpv.stop();
+        self.mpv.shutdown();
         if let Some(host) = self.host.take() {
             host.shutdown();
         }
-    }
-}
-
-fn extract_hwnd(window: &Window) -> Option<isize> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-        _ => None,
     }
 }

@@ -45,6 +45,7 @@ struct MediaSession {
 pub struct MediaSessionManager {
     session: RwLock<Option<MediaSession>>,
     hls_lock: Mutex<()>,
+    subtitle_lock: Mutex<()>,
 }
 
 impl Default for MediaSessionManager {
@@ -58,6 +59,7 @@ impl MediaSessionManager {
         Self {
             session: RwLock::new(None),
             hls_lock: Mutex::new(()),
+            subtitle_lock: Mutex::new(()),
         }
     }
 
@@ -297,7 +299,7 @@ impl MediaSessionManager {
             "-f",
             "hls",
             "-hls_time",
-            "4",
+            "2",
             "-hls_list_size",
             "0",
             "-hls_playlist_type",
@@ -441,6 +443,9 @@ impl MediaSessionManager {
         ffmpeg_path: &str,
         sub_idx: usize,
     ) -> Result<PathBuf, AppError> {
+        // Serialize embedded subtitle extraction so concurrent requests don't spawn
+        // duplicate ffmpeg processes hammering the same MKV file.
+        let _sub_guard = self.subtitle_lock.lock().await;
         let (source_path, out_path) = {
             let guard = self.session.read().await;
             let session = guard
@@ -583,13 +588,19 @@ fn append_video_encoder_args(cmd: &mut Command, encoder: &str) {
                 "-c:v",
                 "h264_nvenc",
                 "-preset",
-                "p4",
+                "p2",
+                "-tune",
+                "ll",
                 "-rc",
                 "vbr",
                 "-cq",
-                "23",
+                "25",
                 "-b:v",
-                "0",
+                "4500k",
+                "-maxrate",
+                "6500k",
+                "-bufsize",
+                "12000k",
                 "-pix_fmt",
                 "yuv420p",
                 "-g",
@@ -647,7 +658,11 @@ fn append_video_encoder_args(cmd: &mut Command, encoder: &str) {
                 "-preset",
                 "veryfast",
                 "-crf",
-                "23",
+                "24",
+                "-maxrate",
+                "6500k",
+                "-bufsize",
+                "12000k",
                 "-tune",
                 "zerolatency",
                 "-pix_fmt",
@@ -663,7 +678,7 @@ fn append_video_encoder_args(cmd: &mut Command, encoder: &str) {
     }
 }
 
-async fn detect_h264_encoder(ffmpeg_path: &str) -> &'static str {
+pub(crate) async fn detect_h264_encoder(ffmpeg_path: &str) -> &'static str {
     let selected = CACHED_H264_ENCODER
         .get_or_init(|| async {
             for candidate in ["h264_nvenc", "h264_amf", "h264_qsv"] {

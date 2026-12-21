@@ -26,8 +26,8 @@ impl DriftDecision {
     pub fn status(&self) -> SyncStatus {
         match self {
             Self::Synced { .. } => SyncStatus::Synced,
-            Self::SoftSync { .. } => SyncStatus::Buffering,
-            Self::HardSeek { .. } => SyncStatus::Drifting,
+            Self::SoftSync { .. } => SyncStatus::SoftSync,
+            Self::HardSeek { .. } => SyncStatus::Drift,
         }
     }
 }

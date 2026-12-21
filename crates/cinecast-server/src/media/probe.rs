@@ -180,20 +180,22 @@ pub async fn probe_media(
                 });
                 audio_idx += 1;
             }
-            "subtitle" if is_text_subtitle(&codec_name) => {
-                let label = if title.is_empty() {
-                    format!("Sub {} ({})", sub_idx + 1, lang.to_uppercase())
-                } else {
-                    title
-                };
-                subtitles.push(SubtitleTrackInfo {
-                    id: format!("emb-{sub_idx}"),
-                    source: "embedded",
-                    index: Some(sub_idx),
-                    language: lang,
-                    title: label,
-                    url: format!("/api/subtitles/embedded/{sub_idx}?rev={revision}"),
-                });
+            "subtitle" => {
+                if is_text_subtitle(&codec_name) {
+                    let label = if title.is_empty() {
+                        format!("Sub {} ({})", sub_idx + 1, lang.to_uppercase())
+                    } else {
+                        title
+                    };
+                    subtitles.push(SubtitleTrackInfo {
+                        id: format!("emb-{sub_idx}"),
+                        source: "embedded",
+                        index: Some(sub_idx),
+                        language: lang,
+                        title: label,
+                        url: format!("/api/subtitles/embedded/{sub_idx}?rev={revision}"),
+                    });
+                }
                 sub_idx += 1;
             }
             _ => {}

@@ -6,19 +6,53 @@ pub mod ws;
 use axum::{
     body::Body,
     extract::State,
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use rust_embed::Embed;
 use serde::Serialize;
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
 use tower_http::{
     cors::{Any, CorsLayer},
-    services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
+
+#[derive(Embed)]
+#[folder = "../../dist"]
+struct EmbeddedWebAssets;
+
+async fn embedded_static_handler(uri: Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let lookup = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    if let Some(asset) = EmbeddedWebAssets::get(lookup) {
+        let mime = mime_guess::from_path(lookup).first_or_octet_stream();
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, mime.as_ref().to_string())],
+            asset.data.into_owned(),
+        )
+            .into_response();
+    }
+
+    if let Some(index) = EmbeddedWebAssets::get("index.html") {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
+            index.data.into_owned(),
+        )
+            .into_response();
+    }
+
+    (StatusCode::NOT_FOUND, "web UI not embedded").into_response()
+}
 
 use crate::{
     config::{resolve_desktop_installer, BinaryAvailability},
@@ -108,10 +142,6 @@ async fn tunnel_stop_handler(
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let index_path = state.frontend_dir.join("index.html");
-    let static_service =
-        ServeDir::new(&state.frontend_dir).not_found_service(ServeFile::new(index_path));
-
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
@@ -131,6 +161,10 @@ pub fn build_router(state: AppState) -> Router {
             "/hls/audio/{track}/{file}",
             get(media_routes::hls_audio_file),
         )
+        .route("/api/screen/status", get(media_routes::screen_status))
+        .route("/api/screen/start", post(media_routes::screen_start))
+        .route("/api/screen/stop", post(media_routes::screen_stop))
+        .route("/api/screen/stream.ts", get(media_routes::screen_stream_ts))
         .route(
             "/api/subtitles/embedded/{track}",
             get(media_routes::embedded_subtitle),
@@ -144,7 +178,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tunnel/start", post(tunnel_start_handler))
         .route("/api/tunnel/stop", post(tunnel_stop_handler))
         .route("/ws", get(ws::ws_handler))
-        .fallback_service(static_service)
+        .fallback(embedded_static_handler)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
