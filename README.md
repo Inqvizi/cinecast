@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
+| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.5/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.5/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
 
 Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
@@ -57,7 +57,7 @@ Not sure what your friends need? Only the **host** needs to run CineCast — fri
 - **No waiting 15 minutes to start watching.** Lazy HLS starts `ffmpeg` only when playback needs it. H.264 remuxes losslessly (`-c:v copy`); HEVC, AV1, and VP9 auto-transcode via your GPU (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`).
 - **Jump straight to `02:30:00`.** Click anywhere on the timeline or press `Ctrl+G`. CineCast stops the old `ffmpeg` process and restarts it with input seeking (`-ss` before `-i`), so jumping deep into a 3-hour movie takes ~1–2 seconds.
 - **Built for real watch parties.** Per-viewer volume & mute (to balance against Discord), per-viewer fullscreen, per-viewer audio track & subtitle switching, and server-enforced host-only controls so nobody accidentally pauses or changes modes.
-- **Automatic cloud updates.** Quietly checks GitHub Releases (`/releases/latest`) on startup and shows an amber **Update `v0.x.x`** button — one click downloads `CineCast-Setup.exe`, silently upgrades (`/S`), and restarts.
+- **Automatic cloud updates.** Quietly checks GitHub Releases (`/releases/latest`) on startup and shows an amber **Update `v0.x.x`** button with a smooth 60 fps progress animation — one click downloads `CineCast-Setup.exe`, silently upgrades (`/S`), relaunches the app, and shows an offline **What's New** dialog.
 - **Zero "AI slop" UI.** Charcoal graphite palette (`#0B0C0E` / `#14161A`), one restrained amber accent (`#E5943C`), `IBM Plex Sans` + `JetBrains Mono` (`tabular-nums`), Lucide vector icons, ≥95% video viewport, and bilingual `EN / UA`.
 
 If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people find it.
@@ -79,7 +79,7 @@ If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people 
 - **Access Control & Permissions:** Rooms require `?key=<token>` or a 4-digit PIN. Mode switching, file opening, `.srt` uploads, and tunnel control are always host-only. `Play` / `Pause` / `Seek` follow the host's **Host only ↔ Everyone** toggle (enforced server-side).
 - **One-Click Sharing:** Copy a LAN link or spin up a temporary `trycloudflare.com` Quick Tunnel from the top bar. Closing CineCast terminates all spawned `ffmpeg` / `cloudflared` processes and deletes temporary HLS directories.
 - **Per-Viewer Independence:** Volume, Mute, Fullscreen (`F`), auto-hiding top/bottom bars (`2.5 s` idle), Telemetry HUD (`H`), and language (`EN / UA`) are strictly local to each viewer.
-- **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~61 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), and low-latency **`MPEG-TS` live streaming** (`~0.5 s`) viewable in both the desktop app and any browser (`mpegts.js`) with a clean `LIVE` bar.
+- **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~61 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), optional host self-preview toggle (off by default to save CPU/RAM), low-latency **`MPEG-TS` live streaming** (`~0.5 s`) viewable in both the desktop app and any browser (`mpegts.js`), and an offline **What's New** dialog after upgrades.
 
 ## Architecture
 
@@ -117,12 +117,12 @@ flowchart LR
 
 ## Install
 
-- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (39.22 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
+- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.5/CineCast-Setup.exe) (39.22 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
 - **Prerequisites on Host PC:** [`ffmpeg` / `ffprobe`](https://ffmpeg.org/) on `PATH` (or `CINECAST_FFMPEG` / `CINECAST_FFPROBE`) and optionally [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) for public links outside your LAN.
 - **Friends (Browser):** Just open the invite link — nothing to install.
 - **Friends (Desktop App):** Download `CineCast-Setup.exe` or `CineCast-GPUI-Win64.zip` from GitHub Releases for native `~61 MB RAM` DirectX 11 playback with zero transcoding and low-latency screen share.
 
-CineCast checks GitHub Releases (`/releases/latest`) in the background on startup and displays an amber **Update `v0.x.x`** button in the top bar when a new version is available — one click downloads `CineCast-Setup.exe`, performs a silent `/S` upgrade, and restarts.
+CineCast checks GitHub Releases (`/releases/latest`) in the background on startup and displays an amber **Update `v0.x.x`** button in the top bar when a new version is available — one click downloads `CineCast-Setup.exe` with a smooth 60 fps progress animation, performs a silent `/S` upgrade, automatically relaunches the app, and shows an offline **What's New** summary.
 
 ## Keyboard Shortcuts
 

@@ -125,6 +125,7 @@ pub struct CineCastApp {
     last_telemetry_tick: Instant,
     anim_tick: u64,
     last_anim_at: Instant,
+    update_anim_start: Instant,
     last_mouse_move_at: Instant,
     controls_hidden: bool,
     hover_timeline_ratio: Option<f32>,
@@ -179,18 +180,12 @@ impl CineCastApp {
         // Start embedded Host server automatically on launch, matching the web/Tauri UX.
         let (host_ctrl, host_rx) = HostController::start();
 
-        // Adaptive loop: ~60fps when libmpv renders, ~12.5Hz while downloading update, calm when idle.
+        // Adaptive loop: silky 60fps (16ms) when libmpv renders or update animation runs, calm when idle.
         cx.spawn(async move |this, cx| loop {
-            let (mpv_active, updating) = this
-                .read_with(cx, |app, _| (app.mpv.is_active(), app.update_downloading))
-                .unwrap_or((false, false));
-            let wait_ms = if mpv_active {
-                16
-            } else if updating {
-                80
-            } else {
-                100
-            };
+            let needs_60fps = this
+                .read_with(cx, |app, _| app.mpv.is_active() || app.update_downloading)
+                .unwrap_or(false);
+            let wait_ms = if needs_60fps { 16 } else { 100 };
             cx.background_executor()
                 .timer(Duration::from_millis(wait_ms))
                 .await;
@@ -265,6 +260,7 @@ impl CineCastApp {
             last_telemetry_tick: Instant::now(),
             anim_tick: 0,
             last_anim_at: Instant::now(),
+            update_anim_start: Instant::now(),
             last_mouse_move_at: Instant::now(),
             controls_hidden: false,
             hover_timeline_ratio: None,
@@ -680,6 +676,7 @@ impl CineCastApp {
                 }
                 crate::core::updater::UpdateEvent::Downloading => {
                     self.update_downloading = true;
+                    self.update_anim_start = Instant::now();
                     self.show_toast(
                         self.t("Downloading update...", "Завантаження оновлення...")
                             .to_string(),
@@ -837,18 +834,18 @@ impl CineCastApp {
             dirty = true;
         }
 
-        // Lightweight animation tick: smooth 80ms (~12.5 Hz) while downloading an update,
-        // calm 220ms (~4.5 Hz) for other transient indicators, 0 ticks when idle.
+        // Continuous 60fps animation while downloading an update; 220ms for dot indicators; 0 ticks idle.
+        if self.update_downloading {
+            dirty = true;
+        }
         let is_buffering = self.mpv.is_active()
             && self.room_state.mode == RoomMode::Cinema
             && self.room_state.is_playing
             && self.mpv.snapshot.cache_duration < 0.5;
         let needs_anim = self.host_screen_starting
-            || self.update_downloading
             || is_buffering
             || matches!(self.host_tunnel, TunnelStatus::Starting);
-        let anim_interval_ms = if self.update_downloading { 80 } else { 220 };
-        if needs_anim && self.last_anim_at.elapsed() >= Duration::from_millis(anim_interval_ms) {
+        if needs_anim && self.last_anim_at.elapsed() >= Duration::from_millis(220) {
             self.last_anim_at = Instant::now();
             self.anim_tick = self.anim_tick.wrapping_add(1);
             dirty = true;
@@ -1350,7 +1347,11 @@ impl CineCastApp {
 
         if let Some(upd) = self.available_update.clone() {
             let downloading = self.update_downloading;
-            let bar_pos = ((self.anim_tick % 16) as f32) / 16.0 * 0.65;
+            // Smooth continuous ping-pong easing at 60fps driven by elapsed wall-clock time.
+            let phase = (self.update_anim_start.elapsed().as_secs_f32() * 1.1) % 2.0;
+            let tri = if phase <= 1.0 { phase } else { 2.0 - phase };
+            let eased = tri * tri * (3.0 - 2.0 * tri);
+            let bar_pos = eased * 0.62;
             let label = if downloading {
                 self.t("Updating", "Оновлення").to_string()
             } else {
@@ -1380,7 +1381,7 @@ impl CineCastApp {
                                 .bottom_0()
                                 .left(gpui::relative(bar_pos))
                                 .h(px(2.0))
-                                .w(gpui::relative(0.35))
+                                .w(gpui::relative(0.38))
                                 .bg(c(ACCENT)),
                         )
                     })
@@ -1807,7 +1808,7 @@ impl CineCastApp {
                 let is_buffering = self.mpv.is_active()
                     && self.room_state.is_playing
                     && self.mpv.snapshot.cache_duration < 0.5;
-                let show_shimmer = is_buffering || self.update_downloading;
+                let show_shimmer = is_buffering;
                 let shimmer_left = ((self.anim_tick % 10) as f32) * 0.08;
                 div()
                     .id("timeline-bar")

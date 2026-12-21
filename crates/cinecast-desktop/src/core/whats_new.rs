@@ -9,32 +9,30 @@ pub struct WhatsNewContent {
     pub items: &'static [&'static str],
 }
 
-/// Embedded release notes displayed once right after an in-place upgrade (Arke-style).
+/// Embedded release notes displayed once right after an in-place upgrade.
 /// Opens instantaneously offline and automatically matches the active UI language.
 pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.4",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.5",
             title: "Що нового в CineCast",
             items: &[
-                "Вікно «Що нового» одразу після оновлення (як в Arke, працює без інтернету).",
-                "Перегляд нативної трансляції екрана прямо в будь-якому браузері (mpegts.js).",
-                "Виправлено зникнення верхньої та нижньої панелей при частих кліках.",
-                "Власне превʼю у хоста вимкнене за замовчуванням для меншої витрати RAM/CPU.",
-                "Фірмова іконка CineCast у Windows та зрозумілі помилки українською й англійською.",
+                "Автоперезапуск програми одразу після тихого оновлення в 1 клік.",
+                "Окрема плавна анімація завантаження всередині кнопки «Оновлення».",
+                "Вікно «Що нового» одразу після оновлення (працює офлайн).",
+                "Перегляд нативної трансляції екрана в браузері (mpegts.js).",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.4",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.5",
             title: "What's New in CineCast",
             items: &[
-                "Arke-style offline What's New dialog shown automatically once after upgrading.",
-                "Watch native desktop Screen Share live inside any browser via mpegts.js.",
-                "Fixed top and bottom controls disappearing during rapid clicks.",
-                "Host self-preview disabled by default to cut RAM/CPU usage while streaming.",
-                "Official CineCast Windows icon and clearer EN/UA error messages.",
+                "Automatic relaunch immediately after 1-click silent updates.",
+                "Dedicated smooth progress animation inside the Update button.",
+                "Offline What's New dialog shown once after upgrading.",
+                "Watch native desktop Screen Share live inside any browser (mpegts.js).",
             ],
         },
     }

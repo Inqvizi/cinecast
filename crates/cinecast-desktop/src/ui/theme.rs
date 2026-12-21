@@ -1,6 +1,6 @@
 use gpui::{rgba, Rgba};
 
-/// Arke-inspired utilitarian dark palette matching CineCast's AGENTS.md design tokens.
+/// Utilitarian dark palette matching CineCast's AGENTS.md design tokens.
 pub const BG: u32 = 0x0b0c0eff; // #0B0C0E
 pub const SURFACE: u32 = 0x14161aff; // #14161A
 pub const ELEVATED: u32 = 0x1c1f26ff; // #1C1F26
