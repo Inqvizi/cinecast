@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import mpegts from 'mpegts.js';
 import { getApiBaseUrl } from '../lib/env';
 
 export interface NativeScreenStatus {
@@ -8,9 +8,10 @@ export interface NativeScreenStatus {
   height: number;
   fps: number;
   bitrateMbps: number;
+  source: string;
   encoder: string;
   backend: string;
-  playlistUrl: string | null;
+  streamUrl: string | null;
 }
 
 interface UseNativeScreenStreamOptions {
@@ -29,7 +30,7 @@ export function useNativeScreenStream({
   webrtcActive,
 }: UseNativeScreenStreamOptions) {
   const [status, setStatus] = useState<NativeScreenStatus | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const playerRef = useRef<mpegts.Player | null>(null);
 
   // Poll host's native screen capture status while in Screen Share mode.
   useEffect(() => {
@@ -61,55 +62,54 @@ export function useNativeScreenStream({
     };
   }, [active, serverPort, remoteBaseUrl]);
 
-  const shouldPlayNative = Boolean(active && !webrtcActive && status?.active && status.playlistUrl);
+  const shouldPlayNative = Boolean(active && !webrtcActive && status?.active && status.streamUrl);
 
-  // Attach low-latency hls.js to <video> when native screen capture is live and no WebRTC stream is active.
+  // Attach low-latency mpegts.js directly to the host's zero-SSD in-RAM MPEG-TS stream.
   useEffect(() => {
     const video = videoRef.current;
-    if (!shouldPlayNative || !video || !status?.playlistUrl) {
-      hlsRef.current?.destroy();
-      hlsRef.current = null;
+    if (!shouldPlayNative || !video || !status?.streamUrl || !mpegts.isSupported()) {
+      if (playerRef.current) {
+        playerRef.current.destroy();
+        playerRef.current = null;
+      }
       return;
     }
 
-    const src = `${getApiBaseUrl(serverPort, remoteBaseUrl)}${status.playlistUrl}`;
-    let hls: Hls | null = null;
-
-    if (Hls.isSupported()) {
-      hls = new Hls({
+    const url = `${getApiBaseUrl(serverPort, remoteBaseUrl)}${status.streamUrl}`;
+    const player = mpegts.createPlayer(
+      {
+        type: 'mpegts',
+        isLive: true,
+        url,
+        hasAudio: false,
+      },
+      {
         enableWorker: true,
-        lowLatencyMode: true,
-        liveSyncDurationCount: 1,
-        liveMaxLatencyDurationCount: 3,
-        backBufferLength: 4,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(src);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        void video.play().catch(() => {
-          // Autoplay may wait for interaction.
-        });
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            hls?.startLoad();
-          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            hls?.recoverMediaError();
-          }
-        }
-      });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = src;
-      void video.play().catch(() => undefined);
-    }
+        enableStashBuffer: false,
+        stashInitialSize: 128,
+        liveBufferLatencyChasing: true,
+        liveBufferLatencyMaxLatency: 1.5,
+        liveBufferLatencyMinRemain: 0.3,
+      }
+    );
+
+    playerRef.current = player;
+    player.attachMediaElement(video);
+    player.load();
+    void video.play().catch(() => {
+      // Autoplay may wait for user interaction.
+    });
 
     return () => {
-      hls?.destroy();
-      hlsRef.current = null;
+      player.pause();
+      player.unload();
+      player.detachMediaElement();
+      player.destroy();
+      if (playerRef.current === player) {
+        playerRef.current = null;
+      }
     };
-  }, [shouldPlayNative, status?.playlistUrl, serverPort, remoteBaseUrl, videoRef]);
+  }, [shouldPlayNative, status?.streamUrl, serverPort, remoteBaseUrl, videoRef]);
 
   return {
     status,

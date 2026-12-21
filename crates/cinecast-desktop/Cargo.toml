@@ -1,6 +1,6 @@
 [package]
 name = "cinecast-desktop"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 description = "Native GPUI + embedded mpv desktop client for CineCast (Arke-inspired UI)"
 
