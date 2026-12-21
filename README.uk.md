@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Інсталятор (Рекомендовано)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (GPUI десктоп із автооновленням, `~62 МБ RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + вшитий веб-інтерфейс) |
+| **Інсталятор (Рекомендовано)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (GPUI десктоп із автооновленням, `~61 МБ RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + вшитий веб-інтерфейс) |
 | **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
 
 Не впевнений, що качати друзям? Запускати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері (без встановлення!) або розпакувати `CineCast-GPUI-Win64.zip` для нативного DirectX 11 перегляду (**~62 МБ RAM**, без транскоду й із низьколатентним стрімом екрана).
@@ -34,9 +34,9 @@
       <sub>DirectX 11 + вшитий <code>libmpv-2.dll</code></sub>
     </td>
     <td align="center" width="25%">
-      <strong>0 Б SSD</strong><br />
-      <sub>запис при стрімі екрана</sub><br />
-      <sub>MPEG-TS у RAM · ~0.3–0.6 с затримки</sub>
+      <strong>~0.5 с</strong><br />
+      <sub>затримка Screen Share</sub><br />
+      <sub>десктоп і браузер (<code>mpegts.js</code>)</sub>
     </td>
     <td align="center" width="25%">
       <strong>60 fps</strong><br />
@@ -79,7 +79,7 @@
 - **Доступ і права:** вхід за `?key=<token>` або 4-значним PIN. Перемикання режимів, відкриття файлів, завантаження `.srt` і керування тунелем — завжди лише у хоста. `Play` / `Pause` / `Seek` підпорядковуються перемикачу **Лише хост ↔ Усі** (перевіряється на сервері).
 - **Поділитися в 1 клік:** локальний LAN-лінк або тимчасовий `trycloudflare.com` Quick Tunnel прямо з верхньої панелі. При закритті всі процеси `ffmpeg` / `cloudflared` коректно завершуються, а тимчасові HLS-файли видаляються.
 - **Повна локальна незалежність:** гучність, Mute, повний екран (`F`), автоприховування верхньої/нижньої панелі (`2.5 с`), HUD (`H`) і мова (`EN / UA`) діють лише локально у кожного глядача.
-- **Нативний Rust-десктоп (`crates/cinecast-desktop`):** GPU-рендер **GPUI 0.3 (DirectX 11)** із вбудованим **`libmpv-2.dll`** (`~62 МБ RAM`), вшитим веб-інтерфейсом (`rust-embed`), вбудованим `1.1.1.1` DoH для Cloudflare-тунелів, **вибором вікна або всього екрана (DXGI)**, якістю (`720p/1080p/1440p`), FPS (`30/60`), бітрейтом (`4–12 Mbps`), прямою **`MPEG-TS` трансляцією у RAM** (`0` записів на SSD, `~0.3–0.6 с` затримки) та чистою `LIVE`-панеллю.
+- **Нативний Rust-десктоп (`crates/cinecast-desktop`):** GPU-рендер **GPUI 0.3 (DirectX 11)** із вбудованим **`libmpv-2.dll`** (`~61 МБ RAM`), вшитим веб-інтерфейсом (`rust-embed`), вбудованим `1.1.1.1` DoH для Cloudflare-тунелів, **вибором вікна або всього екрана (DXGI)**, якістю (`720p/1080p/1440p`), FPS (`30/60`), бітрейтом (`4–12 Mbps`), прямою **`MPEG-TS` трансляцією** (`~0.5 с` затримки) для десктопу й браузера (`mpegts.js`) та чистою `LIVE`-панеллю.
 
 ## Архітектура
 
@@ -117,7 +117,7 @@ flowchart LR
 
 ## Встановлення
 
-- **Хост (Windows 10/11 x64):** завантаж [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (`39.16 MB` NSIS інсталятор, включає `cinecast-desktop.exe` + `libmpv-2.dll` + вшитий веб-інтерфейс) і запусти. Права адміністратора не потрібні (встановлення в `%LOCALAPPDATA%\Programs\CineCast`).
+- **Хост (Windows 10/11 x64):** завантаж [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (`39.22 MB` NSIS інсталятор, включає `cinecast-desktop.exe` + `libmpv-2.dll` + вшитий веб-інтерфейс) і запусти. Права адміністратора не потрібні (встановлення в `%LOCALAPPDATA%\Programs\CineCast`).
 - **Що потрібно хосту:** [`ffmpeg` / `ffprobe`](https://ffmpeg.org/) у `PATH` (або змінні `CINECAST_FFMPEG` / `CINECAST_FFPROBE`) та опціонально [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) для публічного тунелю за межами LAN.
 - **Друзі (браузер):** просто відкривають посилання — ставити нічого не треба.
 - **Друзі (десктоп-апка):** качають `CineCast-Setup.exe` або `CineCast-GPUI-Win64.zip` із GitHub Releases для нативного `~61 МБ RAM` DirectX 11 перегляду без транскоду та низьколатентного стріму екрана.
@@ -128,15 +128,14 @@ CineCast тихо перевіряє GitHub Releases (`/releases/latest`) при
 
 | Клавіша | Дія |
 | --- | --- |
-| `Space` / `K` | Відтворити / Пауза (режим «Кіно») |
+| `Space` / `K` (`Л`) | Відтворити / Пауза (режим «Кіно») |
 | `←` / `→` | Перемотати `-5 с` / `+5 с` (`Shift`: `±30 с`, `Ctrl`: `±60 с`) |
-| `J` / `L` | Перемотати `-10 с` / `+10 с` |
+| `J` (`О`) / `L` (`Д`) | Перемотати `-10 с` / `+10 с` (режим «Кіно») |
 | `↑` / `↓` | Локальна гучність `+5%` / `-5%` |
-| `M` | Mute / Unmute (локально) |
-| `F` | Повний екран (локально) |
-| `H` | Показати / приховати HUD телеметрії |
-| `A` / `C` / `X` / `V` | Перемкнути / увімкнути аудіо- та субтитри-доріжки |
-| Подвійний клік | Зліва: `-10 с` · По центру: Fullscreen · Справа: `+10 с` |
+| `M` (`Ь`) | Mute / Unmute (локально) |
+| `F` (`А`) | Повний екран (локально) |
+| `H` (`Р`) | Показати / приховати HUD телеметрії |
+| `Ctrl+A` / `C` / `X` / `V` | Виділити / копіювати / вирізати / вставити в полях вводу |
 
 *(Працюють і на англійській, і на українській розкладці клавіатури.)*
 
@@ -164,7 +163,7 @@ CineCast тихо перевіряє GitHub Releases (`/releases/latest`) при
 
 <details>
 <summary><strong>Що таке <code>crates/cinecast-desktop</code>?</strong></summary>
-<p>Це основний нативний Rust-застосунок на <strong>GPUI 0.3 (DirectX 11)</strong> із вбудованим <strong><code>libmpv-2.dll</code></strong>, що рендерить відео прямо в GPU-текстури (<code>~61 МБ RAM</code>, без дочірніх вікон і чорних екранів). Усередину бінарника вшито React веб-інтерфейс (<code>rust-embed</code>), обхід DNS <code>1.1.1.1</code> DoH для Cloudflare-тунелів, пряму <code>MPEG-TS</code> трансляцію екрана в RAM (<code>ddagrab</code>/<code>gdigrab</code>, 0 записів на SSD) та автооновлення з GitHub Releases у 1 клік.</p>
+<p>Це основний нативний Rust-застосунок на <strong>GPUI 0.3 (DirectX 11)</strong> із вбудованим <strong><code>libmpv-2.dll</code></strong>, що рендерить відео прямо в GPU-текстури (<code>~61 МБ RAM</code>, без дочірніх вікон і чорних екранів). Усередину бінарника вшито React веб-інтерфейс (<code>rust-embed</code>), обхід DNS <code>1.1.1.1</code> DoH для Cloudflare-тунелів, живу <code>MPEG-TS</code> трансляцію екрана (<code>ddagrab</code>/<code>gdigrab</code>) для десктопу й браузера (<code>mpegts.js</code>) та автооновлення з GitHub Releases у 1 клік.</p>
 </details>
 
 ## Чого CineCast не робитиме

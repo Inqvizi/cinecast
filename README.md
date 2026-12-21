@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (auto-updating GPUI desktop, `~62 MB RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
+| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
 
 Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
@@ -34,9 +34,9 @@ Not sure what your friends need? Only the **host** needs to run CineCast — fri
       <sub>DirectX 11 + embedded <code>libmpv-2.dll</code></sub>
     </td>
     <td align="center" width="25%">
-      <strong>0 B SSD</strong><br />
-      <sub>native Screen Share writes</sub><br />
-      <sub>in-RAM MPEG-TS · ~0.3–0.6 s latency</sub>
+      <strong>~0.5 s</strong><br />
+      <sub>live Screen Share latency</sub><br />
+      <sub>desktop &amp; browser (<code>mpegts.js</code>)</sub>
     </td>
     <td align="center" width="25%">
       <strong>60 fps</strong><br />
@@ -79,7 +79,7 @@ If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people 
 - **Access Control & Permissions:** Rooms require `?key=<token>` or a 4-digit PIN. Mode switching, file opening, `.srt` uploads, and tunnel control are always host-only. `Play` / `Pause` / `Seek` follow the host's **Host only ↔ Everyone** toggle (enforced server-side).
 - **One-Click Sharing:** Copy a LAN link or spin up a temporary `trycloudflare.com` Quick Tunnel from the top bar. Closing CineCast terminates all spawned `ffmpeg` / `cloudflared` processes and deletes temporary HLS directories.
 - **Per-Viewer Independence:** Volume, Mute, Fullscreen (`F`), auto-hiding top/bottom bars (`2.5 s` idle), Telemetry HUD (`H`), and language (`EN / UA`) are strictly local to each viewer.
-- **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~62 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), and a **zero-SSD in-RAM MPEG-TS** live stream (`~0.3–0.6 s` latency) with a clean `LIVE` bar.
+- **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~61 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), and low-latency **`MPEG-TS` live streaming** (`~0.5 s`) viewable in both the desktop app and any browser (`mpegts.js`) with a clean `LIVE` bar.
 
 ## Architecture
 
@@ -117,7 +117,7 @@ flowchart LR
 
 ## Install
 
-- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (39.16 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
+- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.3/CineCast-Setup.exe) (39.22 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
 - **Prerequisites on Host PC:** [`ffmpeg` / `ffprobe`](https://ffmpeg.org/) on `PATH` (or `CINECAST_FFMPEG` / `CINECAST_FFPROBE`) and optionally [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) for public links outside your LAN.
 - **Friends (Browser):** Just open the invite link — nothing to install.
 - **Friends (Desktop App):** Download `CineCast-Setup.exe` or `CineCast-GPUI-Win64.zip` from GitHub Releases for native `~61 MB RAM` DirectX 11 playback with zero transcoding and low-latency screen share.
@@ -128,15 +128,14 @@ CineCast checks GitHub Releases (`/releases/latest`) in the background on startu
 
 | Key | Action |
 | --- | --- |
-| `Space` / `K` | Play / Pause (Cinema Mode) |
+| `Space` / `K` (`Л`) | Play / Pause (Cinema Mode) |
 | `←` / `→` | Seek `-5s` / `+5s` (`Shift`: `±30s`, `Ctrl`: `±60s`) |
-| `J` / `L` | Seek `-10s` / `+10s` |
+| `J` (`О`) / `L` (`Д`) | Seek `-10s` / `+10s` (Cinema Mode) |
 | `↑` / `↓` | Local volume `+5%` / `-5%` |
-| `M` | Mute / Unmute local audio |
-| `F` | Toggle fullscreen (local) |
-| `H` | Toggle Room Telemetry HUD |
-| `A` / `C` / `X` / `V` | Cycle / toggle Audio & Subtitle tracks |
-| Double-click video | Left: `-10s` · Center: Fullscreen · Right: `+10s` |
+| `M` (`Ь`) | Mute / Unmute local audio |
+| `F` (`А`) | Toggle fullscreen (local) |
+| `H` (`Р`) | Toggle Room Telemetry HUD |
+| `Ctrl+A` / `C` / `X` / `V` | Select all / copy / cut / paste in input fields |
 
 *(Works on both English and Ukrainian keyboard layouts.)*
 
@@ -164,7 +163,7 @@ CineCast checks GitHub Releases (`/releases/latest`) in the background on startu
 
 <details>
 <summary><strong>What is <code>crates/cinecast-desktop</code>?</strong></summary>
-<p>It is the primary native Rust desktop app built with <strong>GPUI 0.3 (DirectX 11)</strong> and in-process <strong><code>libmpv-2.dll</code></strong> rendering directly to GPU textures (<code>~61 MB RAM</code>, zero child windows, zero black screens). It embeds the React web UI via <code>rust-embed</code>, includes built-in <code>1.1.1.1</code> DoH fallback for Cloudflare tunnels, zero-SSD in-RAM <code>MPEG-TS</code> screen capture (<code>ddagrab</code>/<code>gdigrab</code>), and 1-click GitHub Releases auto-updates.</p>
+<p>It is the primary native Rust desktop app built with <strong>GPUI 0.3 (DirectX 11)</strong> and in-process <strong><code>libmpv-2.dll</code></strong> rendering directly to GPU textures (<code>~61 MB RAM</code>, zero child windows, zero black screens). It embeds the React web UI via <code>rust-embed</code>, includes built-in <code>1.1.1.1</code> DoH fallback for Cloudflare tunnels, live <code>MPEG-TS</code> screen capture (<code>ddagrab</code>/<code>gdigrab</code>) viewable in both desktop and browsers (<code>mpegts.js</code>), and 1-click GitHub Releases auto-updates.</p>
 </details>
 
 ## What CineCast won't do
