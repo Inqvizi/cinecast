@@ -11,9 +11,9 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Native GPUI Desktop (Recommended)** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.0/CineCast-GPUI-Win64.zip) (`~62 MB RAM`, `libmpv-2.dll` + embedded web UI) |
+| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (auto-updating GPUI desktop, `~62 MB RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
-| **Legacy Tauri v2 Installer** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 
 Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
 
@@ -66,7 +66,7 @@ If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people 
 
 | Cinema Mode (Audio & Subtitles) | Screen Share Mode (60 fps & Telemetry HUD) |
 | :---: | :---: |
-| ![CineCast Cinema Mode](docs/screenshots/cinema-mode.png) | ![CineCast Screen Share Mode](docs/screenshots/screen-share.png) |
+| ![CineCast Cinema Mode](docs/screenshots/cinema-mode.jpg) | ![CineCast Screen Share Mode](docs/screenshots/screen-share.jpg) |
 
 <p align="center"><sub>UI preview renders illustrating CineCast's Cinema Mode and Screen Share Mode layouts.</sub></p>
 

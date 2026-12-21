@@ -110,6 +110,10 @@ pub struct CineCastApp {
 
     picker_tx: std_mpsc::Sender<PickerResult>,
     picker_rx: std_mpsc::Receiver<PickerResult>,
+    update_tx: std_mpsc::Sender<crate::core::updater::UpdateEvent>,
+    update_rx: std_mpsc::Receiver<crate::core::updater::UpdateEvent>,
+    available_update: Option<crate::core::updater::UpdateInfo>,
+    update_downloading: bool,
 
     mpv: LibMpvPlayer,
     pending_drop_images: Vec<Arc<RenderImage>>,
@@ -151,6 +155,8 @@ impl CineCastApp {
             .unwrap_or_else(|| "http://127.0.0.1:38420".to_string());
         let name_input = config.display_name.clone();
         let (picker_tx, picker_rx) = std_mpsc::channel();
+        let (update_tx, update_rx) = std_mpsc::channel();
+        crate::core::updater::spawn_update_check(update_tx.clone());
 
         // Start embedded Host server automatically on launch, matching the web/Tauri UX.
         let (host_ctrl, host_rx) = HostController::start();
@@ -221,6 +227,10 @@ impl CineCastApp {
             pending_host_media: None,
             picker_tx,
             picker_rx,
+            update_tx,
+            update_rx,
+            available_update: None,
+            update_downloading: false,
             mpv,
             pending_drop_images: Vec::new(),
             loaded_revision: 0,
@@ -583,6 +593,39 @@ impl CineCastApp {
                 }
                 WsEvent::Error(msg) => {
                     self.status_text = msg;
+                }
+            }
+        }
+
+        // 3b. Drain background GitHub Releases auto-updater events.
+        while let Ok(ev) = self.update_rx.try_recv() {
+            dirty = true;
+            match ev {
+                crate::core::updater::UpdateEvent::Available(info) => {
+                    self.available_update = Some(info);
+                }
+                crate::core::updater::UpdateEvent::Downloading => {
+                    self.update_downloading = true;
+                    self.show_toast(
+                        self.t("Downloading update...", "Завантаження оновлення...")
+                            .to_string(),
+                    );
+                }
+                crate::core::updater::UpdateEvent::ReadyToRestart => {
+                    self.update_downloading = false;
+                    self.show_toast(
+                        self.t("Installing update — restarting...", "Встановлення — перезапуск...")
+                            .to_string(),
+                    );
+                    if let Some(host) = self.host.take() {
+                        host.shutdown();
+                    }
+                    self.mpv.shutdown();
+                    std::process::exit(0);
+                }
+                crate::core::updater::UpdateEvent::Error(msg) => {
+                    self.update_downloading = false;
+                    self.show_toast(msg);
                 }
             }
         }
@@ -1149,6 +1192,38 @@ impl CineCastApp {
                         if share_active { ACCENT } else { TEXT_SECONDARY },
                     ))
                     .child(copy_label),
+            );
+        }
+
+        if let Some(upd) = self.available_update.clone() {
+            let downloading = self.update_downloading;
+            let label = if downloading {
+                self.t("Updating...", "Оновлення...").to_string()
+            } else {
+                format!("Update {}", upd.version)
+            };
+            right = right.child(
+                div()
+                    .id("topbar-update")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(ACCENT))
+                    .bg(c(ACCENT))
+                    .text_xs()
+                    .text_color(c(BG))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.update_downloading {
+                            crate::core::updater::spawn_download_and_install(
+                                upd.clone(),
+                                this.update_tx.clone(),
+                            );
+                            cx.notify();
+                        }
+                    }))
+                    .child(label),
             );
         }
 

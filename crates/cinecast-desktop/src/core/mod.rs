@@ -5,4 +5,5 @@ pub mod mpv_ipc;
 pub mod protocol;
 pub mod storage;
 pub mod sync;
+pub mod updater;
 pub mod ws_client;

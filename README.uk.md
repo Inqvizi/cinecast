@@ -11,9 +11,9 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Нативний GPUI Десктоп (Рекомендовано)** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.0/CineCast-GPUI-Win64.zip) (`~62 МБ RAM`, `libmpv-2.dll` + вшитий веб-інтерфейс) |
+| **Інсталятор (Рекомендовано)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (GPUI десктоп із автооновленням, `~62 МБ RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + вшитий веб-інтерфейс) |
 | **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
-| **Legacy Tauri v2 інсталятор** | [CineCast_0.1.0_x64-setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) |
 
 Не впевнений, що качати друзям? Запускати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері (без встановлення!) або розпакувати `CineCast-GPUI-Win64.zip` для нативного DirectX 11 перегляду (**~62 МБ RAM**, без транскоду й із низьколатентним стрімом екрана).
 
@@ -66,7 +66,7 @@
 
 | Режим «Кіно» (Аудіо та субтитри) | Стрім екрана 60 fps та HUD телеметрії |
 | :---: | :---: |
-| ![CineCast Режим Кіно](docs/screenshots/cinema-mode.png) | ![CineCast Режим Екран](docs/screenshots/screen-share.png) |
+| ![CineCast Режим Кіно](docs/screenshots/cinema-mode.jpg) | ![CineCast Режим Екран](docs/screenshots/screen-share.jpg) |
 
 <p align="center"><sub>Прев'ю інтерфейсу режимів «Кіно» та «Екран».</sub></p>
 
