@@ -1,6 +1,6 @@
 [package]
 name = "cinecast-desktop"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Native GPUI + embedded mpv desktop client for CineCast (Arke-inspired UI)"
 
@@ -28,3 +28,6 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

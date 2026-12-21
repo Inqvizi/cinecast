@@ -57,6 +57,7 @@ pub enum HostCommand {
 pub enum HostEvent {
     Started(HostInfo),
     MediaLoaded {
+        #[allow(dead_code)]
         file_name: String,
         duration: f64,
         video_codec: String,
@@ -234,6 +235,10 @@ impl HostController {
                                     let _ = state.room.set_host_only(AuthRole::Host, host_only).await;
                                 }
                                 HostCommand::SetMode(mode) => {
+                                    if mode == RoomMode::Cinema && state.screen.status().await.active {
+                                        let stopped = state.screen.stop(&state.processes).await;
+                                        let _ = ev_tx.send(HostEvent::Screen(stopped));
+                                    }
                                     let server_mode = match mode {
                                         RoomMode::Cinema => cinecast_server::server::room::RoomMode::Cinema,
                                         RoomMode::Screen => cinecast_server::server::room::RoomMode::Screen,
