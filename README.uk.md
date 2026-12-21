@@ -57,7 +57,7 @@
 - **Без очікування по 15 хвилин.** Лінивий HLS запускає `ffmpeg` лише коли це реально потрібно. H.264 ремукситься без втрат (`-c:v copy`); HEVC, AV1 та VP9 автоматично перекодовуються на GPU (`h264_nvenc` → `h264_amf` → `h264_qsv` → `libx264`).
 - **Миттєвий стрибок на `02:30:00`.** Клікай у будь-яке місце таймлайну або тисни `Ctrl+G`. CineCast зупиняє попередній `ffmpeg` і перезапускає його з input seeking (`-ss` перед `-i`), тож перехід на 2-гу годину займає ~1–2 секунди.
 - **Створено для живих кіновечорів.** Локальна гучність і mute (під баланс із Discord), локальний повний екран, незалежні аудіодоріжки та субтитри, а також серверне обмеження прав, щоб ніхто випадково не поставив паузу чи не перемкнув режим.
-- **Хмарні автооновлення.** Вбудований `tauri-plugin-updater` тихо перевіряє підписані релізи на GitHub Releases (`latest.json`). Друзі натискають **Оновити** — пересилати інсталятор щоразу більше не треба.
+- **Хмарні автооновлення.** Тихо перевіряє GitHub Releases (`/releases/latest`) при старті й показує кнопку **Update `v0.x.x`** — один клік скачує `CineCast-Setup.exe`, тихо оновлює (`/S`) і перезапускає апку.
 - **Строгий темний UI без «AI slop».** Графітова консоль (`#0B0C0E` / `#14161A`), один теплий бурштиновий акцент (`#E5943C`), `IBM Plex Sans` + `JetBrains Mono` (`tabular-nums`), векторні іконки Lucide, ≥95% екрана під відео, `EN / UA`.
 
 Якщо CineCast став у пригоді для твоїх кіновечорів, ⭐ на GitHub допоможе іншим знайти проєкт.
@@ -85,29 +85,27 @@
 
 ```mermaid
 flowchart LR
-  subgraph Host["ПК хоста (Tauri v2 Desktop)"]
-    UI["React + TS + Vite + Tailwind v4\n(WebView2 інтерфейс хоста)"]
-    AX["Вбудований Axum + Tokio сервер\n(:38420 HTTP + /ws)"]
-    FF["FFmpeg / FFprobe\n(Lazy HLS, NVENC, VTT, Range 206)"]
+  subgraph Host["ПК хоста (Нативний GPUI Десктоп — ~61 МБ RAM)"]
+    UI["GPUI 0.3 (DirectX 11) UI\n+ вбудований libmpv-2.dll"]
+    AX["Вбудований Axum + Tokio сервер\n(:38420 HTTP + /ws + rust-embed dist/)"]
+    FF["FFmpeg / FFprobe\n(Lazy HLS, NVENC, VTT, Range 206,\nDXGI ddagrab -> RAM MPEG-TS)"]
     CF["cloudflared Quick Tunnel\n(trycloudflare.com)"]
-    UPD["GitHub Releases Updater\n(latest.json + minisign)"]
+    UPD["GitHub Releases Updater\n(/releases/latest + NSIS /S)"]
   end
 
-  subgraph Viewers["Друзі (браузер або десктоп-апка)"]
-    WEB["Браузерний глядач\n(Той самий React-білд + hls.js)"]
-    APP["Десктоп-глядач\n(Tauri або експериментальний egui+mpv)"]
+  subgraph Viewers["Друзі (десктоп або браузер)"]
+    APP["GPUI Десктоп-глядач\n(libmpv-2.dll + 1.1.1.1 DoH)"]
+    WEB["Браузерний глядач\n(Вшитий React-білд + hls.js / WebRTC)"]
   end
 
-  UI <-->|"Tauri IPC"| AX
+  UI <-->|"In-process mpsc / WS"| AX
   AX --> FF
-  AX <-->|"HTTP / HLS / WS Sync"| WEB
-  AX <-->|"HTTP / HLS / WS Sync"| APP
+  AX <-->|"Range 206 / RAM MPEG-TS / WS Sync"| APP
+  AX <-->|"HLS / WebRTC Signaling / WS Sync"| WEB
   AX <--> CF
-  CF <-->|"HTTPS / WSS"| WEB
   CF <-->|"HTTPS / WSS"| APP
-  UI <-.->|"WebRTC P2P Mesh\n(60fps, H.264, Opus stereo)"| WEB
-  UI <-.->|"WebRTC P2P Mesh"| APP
-  UI -.->|"Підписані автооновлення"| UPD
+  CF <-->|"HTTPS / WSS"| WEB
+  UI -.->|"Оновлення в 1 клік"| UPD
 ```
 
 ### Двигун синхронізації
@@ -119,12 +117,12 @@ flowchart LR
 
 ## Встановлення
 
-- **Хост (Windows 10/11 x64):** завантаж [`CineCast_0.1.0_x64-setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.1.0/CineCast_0.1.0_x64-setup.exe) і запусти. Права адміністратора не потрібні.
+- **Хост (Windows 10/11 x64):** завантаж [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.1/CineCast-Setup.exe) (`39.16 MB` NSIS інсталятор, включає `cinecast-desktop.exe` + `libmpv-2.dll` + вшитий веб-інтерфейс) і запусти. Права адміністратора не потрібні (встановлення в `%LOCALAPPDATA%\Programs\CineCast`).
 - **Що потрібно хосту:** [`ffmpeg` / `ffprobe`](https://ffmpeg.org/) у `PATH` (або змінні `CINECAST_FFMPEG` / `CINECAST_FFPROBE`) та опціонально [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) для публічного тунелю за межами LAN.
 - **Друзі (браузер):** просто відкривають посилання — ставити нічого не треба.
-- **Друзі (десктоп-апка):** качають із GitHub Releases або тиснуть **Десктоп-апка** у верхній панелі під час підключення до хоста.
+- **Друзі (десктоп-апка):** качають `CineCast-Setup.exe` або `CineCast-GPUI-Win64.zip` із GitHub Releases для нативного `~61 МБ RAM` DirectX 11 перегляду без транскоду та низьколатентного стріму екрана.
 
-CineCast перевіряє підписані оновлення на GitHub Releases (`latest.json`) і встановлює їх лише після перевірки публічним ключем minisign.
+CineCast тихо перевіряє GitHub Releases (`/releases/latest`) при старті й показує бурштинову кнопку **Update `v0.x.x`** у верхній панелі, коли виходить нова версія — один клік скачує `CineCast-Setup.exe`, тихо оновлює (`/S`) і перезапускає апку.
 
 ## Гарячі клавіші
 
@@ -133,12 +131,14 @@ CineCast перевіряє підписані оновлення на GitHub Re
 | `Space` / `K` | Відтворити / Пауза (режим «Кіно») |
 | `←` / `→` | Перемотати `-5 с` / `+5 с` (`Shift`: `±30 с`, `Ctrl`: `±60 с`) |
 | `J` / `L` | Перемотати `-10 с` / `+10 с` |
-| `Ctrl+G` | Перейти до точного часу (`1:45:00`, `ХХ:СС` або секунди) |
 | `↑` / `↓` | Локальна гучність `+5%` / `-5%` |
 | `M` | Mute / Unmute (локально) |
 | `F` | Повний екран (локально) |
 | `H` | Показати / приховати HUD телеметрії |
+| `A` / `C` / `X` / `V` | Перемкнути / увімкнути аудіо- та субтитри-доріжки |
 | Подвійний клік | Зліва: `-10 с` · По центру: Fullscreen · Справа: `+10 с` |
+
+*(Працюють і на англійській, і на українській розкладці клавіатури.)*
 
 ## FAQ
 
@@ -164,7 +164,7 @@ CineCast перевіряє підписані оновлення на GitHub Re
 
 <details>
 <summary><strong>Що таке <code>crates/cinecast-desktop</code>?</strong></summary>
-<p>Це експериментальний клієнт на чистому Rust (<code>eframe</code>/<code>egui</code>), який вбудовує <code>mpv.exe --wid=&lt;HWND&gt;</code> прямо у вікно Win32 і працює за тим самим протоколом синхронізації <code>/ws</code>. Потребує встановленого <code>mpv.exe</code> (наприклад, <code>winget install shinchiro.mpv</code>).</p>
+<p>Це основний нативний Rust-застосунок на <strong>GPUI 0.3 (DirectX 11)</strong> із вбудованим <strong><code>libmpv-2.dll</code></strong>, що рендерить відео прямо в GPU-текстури (<code>~61 МБ RAM</code>, без дочірніх вікон і чорних екранів). Усередину бінарника вшито React веб-інтерфейс (<code>rust-embed</code>), обхід DNS <code>1.1.1.1</code> DoH для Cloudflare-тунелів, пряму <code>MPEG-TS</code> трансляцію екрана в RAM (<code>ddagrab</code>/<code>gdigrab</code>, 0 записів на SSD) та автооновлення з GitHub Releases у 1 клік.</p>
 </details>
 
 ## Чого CineCast не робитиме
@@ -187,20 +187,17 @@ CineCast перевіряє підписані оновлення на GitHub Re
 git clone https://github.com/Inqvizi/cinecast.git
 cd cinecast
 npm install
+npm run build   # збирає dist/, який вшивається у cinecast-server через rust-embed
 
-# Запуск Tauri-застосунку в режимі розробки
-npm run tauri dev
-
-# Збірка Windows NSIS інсталятора
-npm run tauri build
+# Збірка нативного GPUI десктоп-застосунку
+cargo build --release --manifest-path crates/cinecast-desktop/Cargo.toml
+# Поклади libmpv-2.dll поруч із crates/cinecast-desktop/target/release/cinecast-desktop.exe
 ```
 
-### Прототип на чистому Rust (`egui` + `mpv`)
+### Збірка Windows-інсталятора (`NSIS`)
 
-```bash
-cd crates/cinecast-desktop
-cargo test
-cargo run --release
+```powershell
+makensis installer/cinecast.nsi   # створює release/CineCast-Setup.exe
 ```
 
 ### Перевірки (CI-гейти)
@@ -210,11 +207,12 @@ npm run check:i18n   # паритет ключів en.json ↔ uk.json
 npm run typecheck    # tsc --noEmit
 npm run build        # прод-збірка Vite
 
-cd src-tauri
-cargo fmt --check
-cargo check
-cargo clippy -- -D warnings
-cargo test
+cargo fmt --manifest-path crates/cinecast-server/Cargo.toml --check
+cargo clippy --manifest-path crates/cinecast-server/Cargo.toml -- -D warnings
+cargo test --manifest-path crates/cinecast-server/Cargo.toml
+
+cargo clippy --manifest-path crates/cinecast-desktop/Cargo.toml -- -D warnings
+cargo test --manifest-path crates/cinecast-desktop/Cargo.toml
 ```
 
 Дивись [AGENTS.md](./AGENTS.md) — архітектура, дизайн-токени, правила i18n та Git-воркфлоу.
@@ -224,12 +222,13 @@ cargo test
 CineCast не збирає, не зберігає і не відправляє жодної телеметрії чи персональних даних. Мережа використовується лише для:
 
 1. Роздачі кімнати в LAN (або через Cloudflare Quick Tunnel, лише коли ти його вмикаєш).
-2. P2P-з'єднань WebRTC під час стріму екрана.
-3. Перевірки підписаних оновлень на GitHub Releases (`latest.json`).
+2. P2P-з'єднань WebRTC під час браузерного стріму екрана.
+3. Резолву `*.trycloudflare.com` через Cloudflare DoH (`1.1.1.1`), якщо системний DNS провайдера не справляється.
+4. Перевірки оновлень на GitHub Releases (`/releases/latest`).
 
 ## Подяки
 
-Створено за допомогою [Tauri v2](https://tauri.app/), [Axum](https://github.com/tokio-rs/axum), [Tokio](https://tokio.rs/), [FFmpeg](https://ffmpeg.org/), [hls.js](https://github.com/video-dev/hls.js/), [React](https://react.dev/), [Tailwind CSS v4](https://tailwindcss.com/), [Lucide](https://lucide.dev/), [egui](https://github.com/emilk/egui), [mpv](https://mpv.io/) та [cloudflared](https://github.com/cloudflare/cloudflared).
+Створено за допомогою [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), [libmpv](https://mpv.io/), [Axum](https://github.com/tokio-rs/axum), [Tokio](https://tokio.rs/), [FFmpeg](https://ffmpeg.org/), [hls.js](https://github.com/video-dev/hls.js/), [React](https://react.dev/), [Tailwind CSS v4](https://tailwindcss.com/), [Lucide](https://lucide.dev/), [rust-embed](https://github.com/pyrossh/rust-embed), [NSIS](https://nsis.sourceforge.io/) та [cloudflared](https://github.com/cloudflare/cloudflared).
 
 ## Назва
 
