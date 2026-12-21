@@ -129,6 +129,7 @@ pub struct CineCastApp {
     controls_hidden: bool,
     hover_timeline_ratio: Option<f32>,
     osd: Option<(String, Instant)>,
+    show_whats_new: bool,
     toast: Option<(String, u32, Instant)>,
     is_fullscreen: bool,
 }
@@ -144,7 +145,15 @@ fn icon(path: &'static str, size_px: f32, color_hex: u32) -> impl IntoElement {
 
 impl CineCastApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let config = DesktopConfig::load();
+        let mut config = DesktopConfig::load();
+        let show_whats_new = crate::core::whats_new::should_show_whats_new(
+            &config.last_seen_version,
+            crate::core::whats_new::CURRENT_VERSION,
+        );
+        if config.last_seen_version.trim().is_empty() {
+            config.last_seen_version = crate::core::whats_new::CURRENT_VERSION.to_string();
+            config.save();
+        }
         let i18n = I18n::load();
         let mpv = LibMpvPlayer::new(config.mpv_override_path.as_deref());
         let status_text = match &mpv.dll_path {
@@ -170,12 +179,18 @@ impl CineCastApp {
         // Start embedded Host server automatically on launch, matching the web/Tauri UX.
         let (host_ctrl, host_rx) = HostController::start();
 
-        // Fast adaptive loop: ~60fps when libmpv is rendering frames, calm when idle.
+        // Adaptive loop: ~60fps when libmpv renders, ~12.5Hz while downloading update, calm when idle.
         cx.spawn(async move |this, cx| loop {
-            let active = this
-                .read_with(cx, |app, _| app.mpv.is_active())
-                .unwrap_or(false);
-            let wait_ms = if active { 16 } else { 100 };
+            let (mpv_active, updating) = this
+                .read_with(cx, |app, _| (app.mpv.is_active(), app.update_downloading))
+                .unwrap_or((false, false));
+            let wait_ms = if mpv_active {
+                16
+            } else if updating {
+                80
+            } else {
+                100
+            };
             cx.background_executor()
                 .timer(Duration::from_millis(wait_ms))
                 .await;
@@ -254,6 +269,7 @@ impl CineCastApp {
             controls_hidden: false,
             hover_timeline_ratio: None,
             osd: None,
+            show_whats_new,
             toast: None,
             is_fullscreen: false,
         }
@@ -295,6 +311,8 @@ impl CineCastApp {
     }
 
     fn toggle_drawer(&mut self, next: ActiveDrawer) {
+        self.last_mouse_move_at = Instant::now();
+        self.controls_hidden = false;
         self.drawer = if self.drawer == next {
             ActiveDrawer::None
         } else {
@@ -804,21 +822,23 @@ impl CineCastApp {
             }
         }
 
-        // Auto-hide top & bottom bars after 2.5s of mouse inactivity during active Cinema playback.
+        // Auto-hide top & bottom bars after 3.0s of inactivity during active Cinema playback.
         let can_autohide = self.authenticated
+            && self.mpv.is_active()
             && self.room_state.mode == RoomMode::Cinema
             && self.room_state.is_playing
             && self.drawer == ActiveDrawer::None
             && !self.dragging_timeline
             && !self.dragging_volume;
         let should_hide = can_autohide
-            && self.last_mouse_move_at.elapsed() >= Duration::from_millis(2500);
+            && self.last_mouse_move_at.elapsed() >= Duration::from_millis(3000);
         if should_hide != self.controls_hidden {
             self.controls_hidden = should_hide;
             dirty = true;
         }
 
-        // Lightweight animation tick (~4.5 Hz) only when something is transitioning or buffering.
+        // Lightweight animation tick: smooth 80ms (~12.5 Hz) while downloading an update,
+        // calm 220ms (~4.5 Hz) for other transient indicators, 0 ticks when idle.
         let is_buffering = self.mpv.is_active()
             && self.room_state.mode == RoomMode::Cinema
             && self.room_state.is_playing
@@ -827,7 +847,8 @@ impl CineCastApp {
             || self.update_downloading
             || is_buffering
             || matches!(self.host_tunnel, TunnelStatus::Starting);
-        if needs_anim && self.last_anim_at.elapsed() >= Duration::from_millis(220) {
+        let anim_interval_ms = if self.update_downloading { 80 } else { 220 };
+        if needs_anim && self.last_anim_at.elapsed() >= Duration::from_millis(anim_interval_ms) {
             self.last_anim_at = Instant::now();
             self.anim_tick = self.anim_tick.wrapping_add(1);
             dirty = true;
@@ -860,6 +881,8 @@ impl CineCastApp {
         let key = key_lower.as_str();
         let ctrl = event.keystroke.modifiers.control;
         let shift = event.keystroke.modifiers.shift;
+        self.last_mouse_move_at = Instant::now();
+        self.controls_hidden = false;
 
         if let Some(target) = self.active_input {
             if key == "escape" {
@@ -1327,23 +1350,40 @@ impl CineCastApp {
 
         if let Some(upd) = self.available_update.clone() {
             let downloading = self.update_downloading;
+            let bar_pos = ((self.anim_tick % 16) as f32) / 16.0 * 0.65;
             let label = if downloading {
-                self.t("Updating...", "Оновлення...").to_string()
+                self.t("Updating", "Оновлення").to_string()
             } else {
                 format!("Update {}", upd.version)
             };
             right = right.child(
                 div()
                     .id("topbar-update")
-                    .px(px(8.0))
+                    .relative()
+                    .overflow_hidden()
+                    .px(px(10.0))
                     .py(px(4.0))
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(c(ACCENT))
-                    .bg(c(ACCENT))
+                    .bg(c(if downloading { ELEVATED } else { ACCENT }))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_xs()
-                    .text_color(c(BG))
+                    .text_color(c(if downloading { TEXT_PRIMARY } else { BG }))
                     .cursor_pointer()
+                    .when(downloading, |btn| {
+                        btn.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left(gpui::relative(bar_pos))
+                                .h(px(2.0))
+                                .w(gpui::relative(0.35))
+                                .bg(c(ACCENT)),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.update_downloading {
                             crate::core::updater::spawn_download_and_install(
@@ -1532,6 +1572,8 @@ impl CineCastApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.last_mouse_move_at = Instant::now();
+        self.controls_hidden = false;
         if self.dragging_timeline {
             self.dragging_timeline = false;
             let seek_to = self.scrub_time;
@@ -3470,6 +3512,125 @@ impl Render for CineCastApp {
         root = root.child(middle);
         if !self.controls_hidden {
             root = root.child(self.render_transport(cx));
+        }
+
+        if self.show_whats_new {
+            let wn = crate::core::whats_new::current_whats_new(self.config.lang);
+            let release_url = wn.release_url;
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::rgba(0x0000_0099))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(440.0))
+                            .p(px(20.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(c(ACCENT))
+                            .bg(c(SURFACE))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child(wn.title),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.0))
+                                            .py(px(2.0))
+                                            .rounded(px(4.0))
+                                            .bg(c(ACCENT_SOFT))
+                                            .border_1()
+                                            .border_color(c(ACCENT))
+                                            .text_xs()
+                                            .text_color(c(ACCENT))
+                                            .child(format!("v{}", wn.version)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .children(wn.items.iter().map(|item| {
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .gap(px(8.0))
+                                            .text_xs()
+                                            .text_color(c(TEXT_SECONDARY))
+                                            .child(
+                                                div()
+                                                    .mt(px(5.0))
+                                                    .w(px(5.0))
+                                                    .h(px(5.0))
+                                                    .rounded_full()
+                                                    .flex_shrink_0()
+                                                    .bg(c(ACCENT)),
+                                            )
+                                            .child(*item)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .pt(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .id("whats-new-github")
+                                            .px(px(12.0))
+                                            .py(px(6.0))
+                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(c(BORDER_ACTIVE))
+                                            .bg(c(ELEVATED))
+                                            .text_xs()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |_, _, _, _| {
+                                                let _ = open::that(release_url);
+                                            }))
+                                            .child(self.t("Release notes", "На GitHub")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("whats-new-close")
+                                            .px(px(14.0))
+                                            .py(px(6.0))
+                                            .rounded(px(4.0))
+                                            .bg(c(ACCENT))
+                                            .text_xs()
+                                            .text_color(c(BG))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_whats_new = false;
+                                                this.config.last_seen_version =
+                                                    crate::core::whats_new::CURRENT_VERSION
+                                                        .to_string();
+                                                this.config.save();
+                                                cx.notify();
+                                            }))
+                                            .child(self.t("Got it", "Зрозуміло")),
+                                    ),
+                            ),
+                    ),
+            );
         }
 
         if let Some((msg, expires)) = &self.osd {

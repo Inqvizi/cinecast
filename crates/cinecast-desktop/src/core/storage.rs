@@ -26,6 +26,7 @@ pub struct DesktopConfig {
     pub sub_offset: f64,
     pub auto_resume: bool,
     pub mpv_override_path: Option<String>,
+    pub last_seen_version: String,
     pub recent_rooms: Vec<RecentRoom>,
 }
 
@@ -42,6 +43,7 @@ impl Default for DesktopConfig {
             sub_offset: 0.0,
             auto_resume: true,
             mpv_override_path: None,
+            last_seen_version: String::new(),
             recent_rooms: Vec::new(),
         }
     }

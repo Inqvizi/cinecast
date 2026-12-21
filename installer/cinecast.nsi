@@ -2,7 +2,7 @@
 ; Supports silent `/S` in-place upgrades triggered by the built-in 1-click updater.
 
 !define APP_NAME "CineCast"
-!define APP_VERSION "0.2.3"
+!define APP_VERSION "0.2.4"
 !define APP_EXE "cinecast-desktop.exe"
 !define INSTALL_DIR "$LOCALAPPDATA\Programs\CineCast"
 
@@ -14,6 +14,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\src-tauri\icons\icon.ico"
 !define MUI_UNICON "..\src-tauri\icons\icon.ico"
@@ -49,6 +50,11 @@ Section "CineCast" SecMain
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\uninstall.exe"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+
+  ; Automatically relaunch CineCast after a silent (/S) 1-click auto-update.
+  ${If} ${Silent}
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

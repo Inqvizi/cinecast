@@ -7,4 +7,5 @@ pub mod protocol;
 pub mod storage;
 pub mod sync;
 pub mod updater;
+pub mod whats_new;
 pub mod ws_client;
