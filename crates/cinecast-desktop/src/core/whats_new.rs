@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.6",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.7",
             title: "Що нового в CineCast",
             items: &[
-                "Автоматичне дозавантаження FFmpeg, FFprobe та Cloudflare Tunnel при першому використанні (без winget і консолей).",
-                "Легкий інсталятор (~39 МБ): завантажені утиліти зберігаються в папці програми й не перекачуються при оновленні.",
+                "Виправлено баг із посиланням api.trycloudflare.com у Cloudflare Tunnel.",
+                "Автоматичне дозавантаження FFmpeg, FFprobe та Cloudflare Tunnel при першому використанні.",
+                "Виправлено перенесення довгого тексту у вікні «Що нового».",
                 "Автоперезапуск програми одразу після тихого оновлення в 1 клік.",
-                "Плавна 60 fps анімація завантаження всередині кнопки «Оновлення».",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.6",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.7",
             title: "What's New in CineCast",
             items: &[
-                "Automatic on-demand download of FFmpeg, FFprobe, and Cloudflare Tunnel on first use (no winget or console windows).",
-                "Lightweight installer (~39 MB): downloaded tools persist across app updates without re-downloading.",
+                "Fixed Cloudflare Tunnel bug that could pick api.trycloudflare.com instead of the real room URL.",
+                "Automatic on-demand download of FFmpeg, FFprobe, and Cloudflare Tunnel on first use.",
+                "Fixed long text wrapping inside the What's New dialog.",
                 "Automatic relaunch immediately after 1-click silent updates.",
-                "Smooth 60 fps progress animation inside the Update button.",
             ],
         },
     }

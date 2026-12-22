@@ -76,6 +76,7 @@ impl TunnelManager {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr_pipe).lines();
                 let mut found = false;
+                let mut last_err_line: Option<String> = None;
                 while let Ok(Some(line)) = lines.next_line().await {
                     if !found {
                         if let Some(url) = extract_tunnel_url(&line) {
@@ -83,6 +84,8 @@ impl TunnelManager {
                             let mut guard = manager.status.write().await;
                             *guard = TunnelStatus::Active { url };
                             found = true;
+                        } else if line.contains("ERR ") || line.contains("failed to ") {
+                            last_err_line = Some(line);
                         }
                     }
                     // Keep draining stderr until EOF so cloudflared doesn't hit BrokenPipe.
@@ -91,9 +94,9 @@ impl TunnelManager {
                     let mut guard = manager.status.write().await;
                     if matches!(*guard, TunnelStatus::Starting) {
                         warn!("cloudflared exited before publishing a trycloudflare URL");
-                        *guard = TunnelStatus::Error {
-                            message: "cloudflared exited before publishing URL".into(),
-                        };
+                        let msg = last_err_line
+                            .unwrap_or_else(|| "cloudflared exited before publishing URL".into());
+                        *guard = TunnelStatus::Error { message: msg };
                     }
                 }
             });
@@ -111,8 +114,19 @@ impl TunnelManager {
 }
 
 pub fn extract_tunnel_url(line: &str) -> Option<String> {
-    let re = Regex::new(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com").ok()?;
-    re.find(line).map(|m| m.as_str().to_string())
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"https://([a-zA-Z0-9-]+)\.trycloudflare\.com")
+            .unwrap_or_else(|_| unreachable!("static regex is valid"))
+    });
+    for caps in re.captures_iter(line) {
+        let sub = caps.get(1)?.as_str().to_ascii_lowercase();
+        if matches!(sub.as_str(), "api" | "www" | "update" | "status") {
+            continue;
+        }
+        return Some(caps.get(0)?.as_str().to_string());
+    }
+    None
 }
 
 #[cfg(test)]
@@ -125,6 +139,12 @@ mod tests {
         assert_eq!(
             extract_tunnel_url(log).as_deref(),
             Some("https://amber-cinema-42.trycloudflare.com")
+        );
+        assert_eq!(
+            extract_tunnel_url(
+                "2026-12-22T00:49:00Z ERR failed to request quick Tunnel: Post \"https://api.trycloudflare.com/tunnel\": context deadline exceeded"
+            ),
+            None
         );
         assert_eq!(extract_tunnel_url("no url here"), None);
     }
