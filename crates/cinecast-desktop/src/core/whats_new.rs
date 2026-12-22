@@ -15,23 +15,23 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.8",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.9",
             title: "Що нового в CineCast",
             items: &[
-                "Виправлено чорний екран під час трансляції окремих вікон (DXGI crop + DWM fallback).",
-                "Перемикання вікон, роздільної здатності, FPS і бітрейту на льоту прямо під час ефіру.",
-                "Виправлено баг із посиланням api.trycloudflare.com у Cloudflare Tunnel.",
+                "Візуальний вибір вікон та екрана з живими превʼю (вкладки «Вікно» і «Весь екран»).",
+                "Перемикання вікон, якості, FPS і бітрейту в 1 клік прямо під час трансляції.",
+                "Виправлено чорний екран під час захоплення окремих вікон (DXGI crop + DWM fallback).",
                 "Автоматичне дозавантаження FFmpeg, FFprobe та Cloudflare Tunnel при першому використанні.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.8",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.9",
             title: "What's New in CineCast",
             items: &[
+                "Visual window & screen picker grid with live thumbnails (Windows / Entire Screen tabs).",
+                "1-click live switching of windows, resolution, FPS, and bitrate while streaming.",
                 "Fixed black screen when capturing individual windows (DXGI region crop + DWM fallback).",
-                "Switch windows, resolution, FPS, and bitrate live without stopping the stream.",
-                "Fixed Cloudflare Tunnel bug that could pick api.trycloudflare.com.",
                 "Automatic on-demand download of FFmpeg, FFprobe, and Cloudflare Tunnel on first use.",
             ],
         },

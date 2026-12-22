@@ -1,6 +1,6 @@
 [package]
 name = "cinecast-desktop"
-version = "0.2.8"
+version = "0.2.9"
 edition = "2021"
 description = "Native GPUI + embedded libmpv desktop client for CineCast"
 
@@ -26,6 +26,8 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

@@ -1,3 +1,4 @@
+pub mod capture_preview;
 pub mod deps;
 pub mod errors;
 pub mod host;

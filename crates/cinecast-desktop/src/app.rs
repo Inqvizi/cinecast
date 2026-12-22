@@ -108,6 +108,11 @@ pub struct CineCastApp {
     screen_fps: u32,
     screen_bitrate_mbps: u32,
     screen_windows: Vec<String>,
+    screen_picker_tab: u8,
+    screen_sources: Vec<crate::core::capture_preview::CaptureSourceItem>,
+    screen_sources_loading: bool,
+    screen_sources_tx: std_mpsc::Sender<Vec<crate::core::capture_preview::CaptureSourceItem>>,
+    screen_sources_rx: std_mpsc::Receiver<Vec<crate::core::capture_preview::CaptureSourceItem>>,
     host_media_summary: Option<String>,
     pending_host_media: Option<PathBuf>,
 
@@ -175,7 +180,9 @@ impl CineCastApp {
         let name_input = config.display_name.clone();
         let (picker_tx, picker_rx) = std_mpsc::channel();
         let (update_tx, update_rx) = std_mpsc::channel();
+        let (screen_sources_tx, screen_sources_rx) = std_mpsc::channel();
         crate::core::updater::spawn_update_check(update_tx.clone());
+        crate::core::capture_preview::spawn_capture_sources_scan(screen_sources_tx.clone());
 
         // Start embedded Host server automatically on launch, matching the web/Tauri UX.
         let (host_ctrl, host_rx) = HostController::start();
@@ -245,6 +252,11 @@ impl CineCastApp {
             screen_fps: 60,
             screen_bitrate_mbps: 6,
             screen_windows: crate::core::host::list_open_windows(),
+            screen_picker_tab: 0,
+            screen_sources: Vec::new(),
+            screen_sources_loading: true,
+            screen_sources_tx,
+            screen_sources_rx,
             host_media_summary: None,
             pending_host_media: None,
             picker_tx,
@@ -617,6 +629,16 @@ impl CineCastApp {
                     self.host_info = None;
                 }
             }
+        }
+
+        // 2b. Drain background Screen Share thumbnail scans.
+        let mut latest_sources = None;
+        while let Ok(items) = self.screen_sources_rx.try_recv() {
+            latest_sources = Some(items);
+        }
+        if let Some(items) = latest_sources {
+            self.screen_sources = items;
+            self.screen_sources_loading = false;
         }
 
         // 3. Drain WebSocket events.
@@ -3017,7 +3039,20 @@ impl CineCastApp {
             let current_height = self.screen_height;
             let current_fps = self.screen_fps;
             let current_bitrate = self.screen_bitrate_mbps;
-            let windows = self.screen_windows.clone();
+            let active_tab = self.screen_picker_tab;
+            let sources_loading = self.screen_sources_loading;
+            let filtered_sources: Vec<_> = self
+                .screen_sources
+                .iter()
+                .filter(|item| {
+                    if active_tab == 1 {
+                        item.is_screen
+                    } else {
+                        !item.is_screen
+                    }
+                })
+                .cloned()
+                .collect();
 
             return div()
                 .flex_1()
@@ -3025,9 +3060,11 @@ impl CineCastApp {
                 .flex()
                 .items_center()
                 .justify_center()
+                .p(px(16.0))
                 .child(
                     div()
-                        .w(px(460.0))
+                        .w(px(690.0))
+                        .max_w_full()
                         .p(px(20.0))
                         .rounded(px(6.0))
                         .border_1()
@@ -3037,15 +3074,70 @@ impl CineCastApp {
                         .flex_col()
                         .gap(px(12.0))
                         .child(
-                            div().flex().items_center().justify_between().child(
-                                div().text_sm().text_color(c(TEXT_PRIMARY)).child(
-                                    if screen_active {
-                                        self.t("Native Screen Capture is LIVE", "Нативна трансляція екрана ЙДЕ")
-                                    } else {
-                                        self.t("Screen Share", "Трансляція екрана")
-                                    },
-                                ),
-                            ),
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .when(screen_active, |el| {
+                                            el.child(
+                                                div()
+                                                    .w(px(8.0))
+                                                    .h(px(8.0))
+                                                    .rounded_full()
+                                                    .bg(c(STATUS_OK)),
+                                            )
+                                        })
+                                        .child(
+                                            div().text_sm().text_color(c(TEXT_PRIMARY)).child(
+                                                if screen_active {
+                                                    self.t(
+                                                        "Screen Share is LIVE — click any preview to switch",
+                                                        "Трансляція йде — клікніть будь-яке превʼю для перемикання",
+                                                    )
+                                                } else {
+                                                    self.t(
+                                                        "Choose what to share",
+                                                        "Виберіть, чим поділитися",
+                                                    )
+                                                },
+                                            ),
+                                        ),
+                                )
+                                .when(is_host, |el| {
+                                    el.child(
+                                        div()
+                                            .id("refresh-windows")
+                                            .px(px(10.0))
+                                            .py(px(4.0))
+                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(c(BORDER_ACTIVE))
+                                            .bg(c(ELEVATED))
+                                            .text_xs()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.screen_sources_loading = true;
+                                                this.screen_windows =
+                                                    crate::core::host::list_open_windows();
+                                                crate::core::capture_preview::spawn_capture_sources_scan(
+                                                    this.screen_sources_tx.clone(),
+                                                );
+                                                cx.notify();
+                                            }))
+                                            .child(if sources_loading {
+                                                self.t("Scanning...", "Оновлення...")
+                                            } else {
+                                                self.t("Refresh", "Оновити")
+                                            }),
+                                    )
+                                }),
                         )
                         .when_some(screen_label, |el, lbl| {
                             el.child(div().text_xs().text_color(c(STATUS_OK)).child(lbl))
@@ -3063,118 +3155,230 @@ impl CineCastApp {
                                     .child(err_msg),
                             )
                         })
-                        .when(is_host && !screen_active, |card| {
+                        .when(is_host, |card| {
                             card.child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(6.0))
+                                    .gap(px(10.0))
+                                    // Discord/Chromium-style tabs: Windows | Entire Screen
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .justify_between()
+                                            .border_b_1()
+                                            .border_color(c(BORDER))
                                             .child(
                                                 div()
+                                                    .id("tab-share-windows")
+                                                    .flex_1()
+                                                    .py(px(8.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .border_b_2()
+                                                    .border_color(if active_tab == 0 {
+                                                        c(ACCENT)
+                                                    } else {
+                                                        gpui::rgba(0x0000_0000)
+                                                    })
                                                     .text_xs()
-                                                    .text_color(c(TEXT_SECONDARY))
-                                                    .child(self.t("Source", "Джерело")),
+                                                    .text_color(c(if active_tab == 0 {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_SECONDARY
+                                                    }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.screen_picker_tab = 0;
+                                                        if this.screen_sources.is_empty() {
+                                                            this.screen_sources_loading = true;
+                                                            crate::core::capture_preview::spawn_capture_sources_scan(
+                                                                this.screen_sources_tx.clone(),
+                                                            );
+                                                        }
+                                                        cx.notify();
+                                                    }))
+                                                    .child(self.t("Windows", "Вікно")),
                                             )
                                             .child(
                                                 div()
-                                                    .id("refresh-windows")
+                                                    .id("tab-share-screens")
+                                                    .flex_1()
+                                                    .py(px(8.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .border_b_2()
+                                                    .border_color(if active_tab == 1 {
+                                                        c(ACCENT)
+                                                    } else {
+                                                        gpui::rgba(0x0000_0000)
+                                                    })
                                                     .text_xs()
-                                                    .text_color(c(ACCENT))
+                                                    .text_color(c(if active_tab == 1 {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_SECONDARY
+                                                    }))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.screen_windows =
-                                                            crate::core::host::list_open_windows();
+                                                        this.screen_picker_tab = 1;
+                                                        if this.screen_sources.is_empty() {
+                                                            this.screen_sources_loading = true;
+                                                            crate::core::capture_preview::spawn_capture_sources_scan(
+                                                                this.screen_sources_tx.clone(),
+                                                            );
+                                                        }
                                                         cx.notify();
                                                     }))
-                                                    .child(self.t("Refresh", "Оновити")),
+                                                    .child(self.t("Entire Screen", "Весь екран")),
                                             ),
                                     )
+                                    // Scrollable 3-column thumbnail grid
                                     .child(
                                         div()
-                                            .id("screen-source-list")
-                                            .max_h(px(120.0))
+                                            .id("screen-source-grid")
+                                            .max_h(px(304.0))
                                             .overflow_y_scroll()
                                             .rounded(px(4.0))
                                             .border_1()
                                             .border_color(c(BORDER))
                                             .bg(c(BG))
-                                            .p(px(4.0))
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(2.0))
-                                            .child({
-                                                let selected = current_source == "desktop";
-                                                div()
-                                                    .id("src-desktop")
-                                                    .px(px(8.0))
-                                                    .py(px(5.0))
-                                                    .rounded(px(4.0))
-                                                    .bg(c(if selected { ELEVATED } else { BG }))
-                                                    .border_1()
-                                                    .border_color(c(if selected { ACCENT } else { BG }))
+                                            .p(px(10.0))
+                                            .when(filtered_sources.is_empty(), |grid| {
+                                                grid.flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .h(px(140.0))
                                                     .text_xs()
-                                                    .text_color(c(if selected { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.screen_source = "desktop".to_string();
-                                                        if this.host_screen_active && !this.host_screen_starting {
-                                                            if let Some(host) = &this.host {
-                                                                this.host_screen_starting = true;
-                                                                this.host_screen_error = None;
-                                                                host.send(HostCommand::StartScreen {
-                                                                    height: this.screen_height,
-                                                                    fps: this.screen_fps,
-                                                                    bitrate_mbps: this.screen_bitrate_mbps,
-                                                                    source: "desktop".to_string(),
-                                                                });
-                                                            }
-                                                        }
-                                                        cx.notify();
-                                                    }))
-                                                    .child(self.t("Full Screen (DXGI)", "Весь екран (DXGI)"))
+                                                    .text_color(c(TEXT_SECONDARY))
+                                                    .child(if sources_loading {
+                                                        self.t(
+                                                            "Capturing window previews...",
+                                                            "Завантаження превʼю вікон...",
+                                                        )
+                                                    } else {
+                                                        self.t(
+                                                            "No windows found — click Refresh",
+                                                            "Вікна не знайдено — натисніть «Оновити»",
+                                                        )
+                                                    })
                                             })
-                                            .children(windows.into_iter().enumerate().map(|(idx, title)| {
-                                                let val = format!("window:{title}");
-                                                let selected = current_source == val;
-                                                let short = if title.chars().count() > 48 {
-                                                    format!("{}...", title.chars().take(48).collect::<String>())
-                                                } else {
-                                                    title.clone()
-                                                };
-                                                div()
-                                                    .id(("src-win", idx))
-                                                    .px(px(8.0))
-                                                    .py(px(5.0))
-                                                    .rounded(px(4.0))
-                                                    .bg(c(if selected { ELEVATED } else { BG }))
-                                                    .border_1()
-                                                    .border_color(c(if selected { ACCENT } else { BG }))
-                                                    .text_xs()
-                                                    .text_color(c(if selected { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.screen_source = val.clone();
-                                                        if this.host_screen_active && !this.host_screen_starting {
-                                                            if let Some(host) = &this.host {
-                                                                this.host_screen_starting = true;
-                                                                this.host_screen_error = None;
-                                                                host.send(HostCommand::StartScreen {
-                                                                    height: this.screen_height,
-                                                                    fps: this.screen_fps,
-                                                                    bitrate_mbps: this.screen_bitrate_mbps,
-                                                                    source: val.clone(),
-                                                                });
-                                                            }
-                                                        }
-                                                        cx.notify();
-                                                    }))
-                                                    .child(short)
-                                            })),
+                                            .when(!filtered_sources.is_empty(), |grid| {
+                                                grid.flex()
+                                                    .flex_wrap()
+                                                    .gap(px(10.0))
+                                                    .children(
+                                                        filtered_sources
+                                                            .into_iter()
+                                                            .enumerate()
+                                                            .map(|(idx, item)| {
+                                                                let val = item.id.clone();
+                                                                let selected =
+                                                                    current_source == val;
+                                                                let short = if item
+                                                                    .title
+                                                                    .chars()
+                                                                    .count()
+                                                                    > 26
+                                                                {
+                                                                    format!(
+                                                                        "{}...",
+                                                                        item.title
+                                                                            .chars()
+                                                                            .take(26)
+                                                                            .collect::<String>()
+                                                                    )
+                                                                } else {
+                                                                    item.title.clone()
+                                                                };
+                                                                div()
+                                                                    .id(("src-card", idx))
+                                                                    .w(px(200.0))
+                                                                    .p(px(6.0))
+                                                                    .rounded(px(6.0))
+                                                                    .border_1()
+                                                                    .border_color(c(if selected {
+                                                                        ACCENT
+                                                                    } else {
+                                                                        BORDER
+                                                                    }))
+                                                                    .bg(c(if selected {
+                                                                        ELEVATED
+                                                                    } else {
+                                                                        SURFACE
+                                                                    }))
+                                                                    .flex()
+                                                                    .flex_col()
+                                                                    .gap(px(6.0))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.screen_source =
+                                                                                val.clone();
+                                                                            if this
+                                                                                .host_screen_active
+                                                                                && !this
+                                                                                    .host_screen_starting
+                                                                            {
+                                                                                if let Some(host) =
+                                                                                    &this.host
+                                                                                {
+                                                                                    this.host_screen_starting = true;
+                                                                                    this.host_screen_error = None;
+                                                                                    host.send(HostCommand::StartScreen {
+                                                                                        height: this.screen_height,
+                                                                                        fps: this.screen_fps,
+                                                                                        bitrate_mbps: this.screen_bitrate_mbps,
+                                                                                        source: val.clone(),
+                                                                                    });
+                                                                                }
+                                                                            }
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                    .child(
+                                                                        div()
+                                                                            .w_full()
+                                                                            .h(px(108.0))
+                                                                            .rounded(px(4.0))
+                                                                            .overflow_hidden()
+                                                                            .bg(c(BG))
+                                                                            .border_1()
+                                                                            .border_color(c(BORDER))
+                                                                            .flex()
+                                                                            .items_center()
+                                                                            .justify_center()
+                                                                            .when_some(
+                                                                                item.thumb,
+                                                                                |box_el, frame| {
+                                                                                    box_el.child(
+                                                                                        img(frame)
+                                                                                            .w_full()
+                                                                                            .h_full()
+                                                                                            .object_fit(ObjectFit::Cover),
+                                                                                    )
+                                                                                },
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .text_color(c(
+                                                                                if selected {
+                                                                                    TEXT_PRIMARY
+                                                                                } else {
+                                                                                    TEXT_SECONDARY
+                                                                                },
+                                                                            ))
+                                                                            .overflow_hidden()
+                                                                            .whitespace_nowrap()
+                                                                            .child(short),
+                                                                    )
+                                                            }),
+                                                    )
+                                            }),
                                     ),
                             )
                             // Resolution / FPS / Bitrate pills
