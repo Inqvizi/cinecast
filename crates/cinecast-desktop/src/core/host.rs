@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::mpsc as std_mpsc};
 
 use cinecast_server::{
-    config::ServerConfig,
+    config::{resolve_binary, ServerConfig},
     discover_lan_urls,
     media::{probe::MediaInfo, ScreenStartOptions, ScreenStreamStatus},
     resolve_frontend_dir, run_embedded_server,
@@ -12,7 +12,7 @@ use cinecast_server::{
 };
 use tokio::sync::mpsc as tokio_mpsc;
 
-use crate::core::protocol::RoomMode;
+use crate::core::{deps, protocol::RoomMode};
 
 #[derive(Debug, Clone)]
 pub struct HostInfo {
@@ -66,6 +66,7 @@ pub enum HostEvent {
     },
     Tunnel(TunnelStatus),
     Screen(ScreenStreamStatus),
+    Status(String),
     Error(String),
     Stopped,
 }
@@ -125,18 +126,44 @@ impl HostController {
                             };
                             match cmd {
                                 HostCommand::LoadMedia { path } => {
-                                    let Some(ffprobe) = state.config.binaries.ffprobe.as_deref() else {
-                                        let _ = ev_tx.send(HostEvent::Error(
-                                            "ffprobe not found on PATH (set CINECAST_FFPROBE)".into(),
+                                    let ffprobe = if let Some(p) =
+                                        resolve_binary("ffprobe", "CINECAST_FFPROBE")
+                                    {
+                                        p
+                                    } else {
+                                        let _ = ev_tx.send(HostEvent::Status(
+                                            "Downloading FFmpeg (first-time setup)...".into(),
                                         ));
-                                        continue;
+                                        match tokio::task::spawn_blocking(
+                                            deps::ensure_ffmpeg_blocking,
+                                        )
+                                        .await
+                                        {
+                                            Ok(Ok((_ff, fp))) => {
+                                                let _ = ev_tx.send(HostEvent::Status(
+                                                    "FFmpeg ready".into(),
+                                                ));
+                                                fp
+                                            }
+                                            Ok(Err(err)) => {
+                                                let _ = ev_tx.send(HostEvent::Error(err));
+                                                continue;
+                                            }
+                                            Err(err) => {
+                                                let _ = ev_tx.send(HostEvent::Error(format!(
+                                                    "FFmpeg setup task failed: {err}"
+                                                )));
+                                                continue;
+                                            }
+                                        }
                                     };
+                                    let ffprobe_str = ffprobe.to_string_lossy().into_owned();
                                     let next_rev =
                                         state.room.snapshot().await.media_revision.saturating_add(1);
                                     match state
                                         .media
                                         .load_file(
-                                            ffprobe,
+                                            &ffprobe_str,
                                             &state.config.temp_dir,
                                             &state.processes,
                                             path,
@@ -167,16 +194,50 @@ impl HostController {
                                     }
                                 }
                                 HostCommand::StartTunnel => {
-                                    let Some(cf) = state.config.binaries.cloudflared.as_deref() else {
-                                        let status = TunnelStatus::Error {
-                                            message: "cloudflared not found on PATH (set CINECAST_CLOUDFLARED)".into(),
-                                        };
-                                        last_tunnel_sig = format!("{status:?}");
-                                        let _ = ev_tx.send(HostEvent::Tunnel(status));
-                                        continue;
-                                    };
                                     let _ = ev_tx.send(HostEvent::Tunnel(TunnelStatus::Starting));
-                                    match state.tunnel.start(cf, state.port(), &state.processes).await {
+                                    let cf = if let Some(p) =
+                                        resolve_binary("cloudflared", "CINECAST_CLOUDFLARED")
+                                    {
+                                        p
+                                    } else {
+                                        let _ = ev_tx.send(HostEvent::Status(
+                                            "Downloading Cloudflare Tunnel (first-time setup)..."
+                                                .into(),
+                                        ));
+                                        match tokio::task::spawn_blocking(
+                                            deps::ensure_cloudflared_blocking,
+                                        )
+                                        .await
+                                        {
+                                            Ok(Ok(path)) => {
+                                                let _ = ev_tx.send(HostEvent::Status(
+                                                    "Cloudflare Tunnel ready".into(),
+                                                ));
+                                                path
+                                            }
+                                            Ok(Err(err)) => {
+                                                let status = TunnelStatus::Error { message: err };
+                                                last_tunnel_sig = format!("{status:?}");
+                                                let _ = ev_tx.send(HostEvent::Tunnel(status));
+                                                continue;
+                                            }
+                                            Err(err) => {
+                                                let status = TunnelStatus::Error {
+                                                    message: format!(
+                                                        "cloudflared setup task failed: {err}"
+                                                    ),
+                                                };
+                                                last_tunnel_sig = format!("{status:?}");
+                                                let _ = ev_tx.send(HostEvent::Tunnel(status));
+                                                continue;
+                                            }
+                                        }
+                                    };
+                                    let cf_str = cf.to_string_lossy().into_owned();
+                                    match state
+                                        .tunnel
+                                        .start(&cf_str, state.port(), &state.processes)
+                                        .await {
                                         Ok(status) => {
                                             last_tunnel_sig = format!("{status:?}");
                                             let _ = ev_tx.send(HostEvent::Tunnel(status));
@@ -201,14 +262,42 @@ impl HostController {
                                     bitrate_mbps,
                                     source,
                                 } => {
-                                    let Some(ffmpeg) = state.config.binaries.ffmpeg.as_deref() else {
-                                        let _ = ev_tx.send(HostEvent::Error("ffmpeg not found on PATH".into()));
-                                        continue;
+                                    let ffmpeg = if let Some(p) =
+                                        resolve_binary("ffmpeg", "CINECAST_FFMPEG")
+                                    {
+                                        p
+                                    } else {
+                                        let _ = ev_tx.send(HostEvent::Status(
+                                            "Downloading FFmpeg (first-time setup)...".into(),
+                                        ));
+                                        match tokio::task::spawn_blocking(
+                                            deps::ensure_ffmpeg_blocking,
+                                        )
+                                        .await
+                                        {
+                                            Ok(Ok((ff, _fp))) => {
+                                                let _ = ev_tx.send(HostEvent::Status(
+                                                    "FFmpeg ready".into(),
+                                                ));
+                                                ff
+                                            }
+                                            Ok(Err(err)) => {
+                                                let _ = ev_tx.send(HostEvent::Error(err));
+                                                continue;
+                                            }
+                                            Err(err) => {
+                                                let _ = ev_tx.send(HostEvent::Error(format!(
+                                                    "FFmpeg setup task failed: {err}"
+                                                )));
+                                                continue;
+                                            }
+                                        }
                                     };
+                                    let ffmpeg_str = ffmpeg.to_string_lossy().into_owned();
                                     match state
                                         .screen
                                         .start(
-                                            ffmpeg,
+                                            &ffmpeg_str,
                                             &state.processes,
                                             ScreenStartOptions {
                                                 height,

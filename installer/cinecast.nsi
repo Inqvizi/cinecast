@@ -2,7 +2,7 @@
 ; Supports silent `/S` in-place upgrades triggered by the built-in 1-click updater.
 
 !define APP_NAME "CineCast"
-!define APP_VERSION "0.2.5"
+!define APP_VERSION "0.2.6"
 !define APP_EXE "cinecast-desktop.exe"
 !define INSTALL_DIR "$LOCALAPPDATA\Programs\CineCast"
 
@@ -63,6 +63,7 @@ Section "Uninstall"
   Delete "$INSTDIR\cinecast-desktop.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\uninstall.exe"
+  RMDir /r "$INSTDIR\bin"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"

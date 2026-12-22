@@ -59,10 +59,11 @@ impl ServerConfig {
     }
 }
 
-/// Resolution order per AGENTS.md:
-/// 1. Bundled sidecar / executable directory
-/// 2. Explicit environment override
-/// 3. System PATH
+/// Resolution order:
+/// 1. Bundled sidecar / executable directory (`<exe_dir>/<name>`)
+/// 2. Auto-downloaded tools directory (`<exe_dir>/bin/<name>` or `%LOCALAPPDATA%/Programs/CineCast/bin/<name>`)
+/// 3. Explicit environment override (`CINECAST_FFMPEG`, etc.)
+/// 4. System PATH
 pub fn resolve_binary(name: &str, env_var: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(windows) {
         format!("{name}.exe")
@@ -76,6 +77,21 @@ pub fn resolve_binary(name: &str, env_var: &str) -> Option<PathBuf> {
             if candidate.is_file() {
                 return Some(candidate);
             }
+            let bin_candidate = dir.join("bin").join(&exe_name);
+            if bin_candidate.is_file() {
+                return Some(bin_candidate);
+            }
+        }
+    }
+
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let candidate = PathBuf::from(local_app_data)
+            .join("Programs")
+            .join("CineCast")
+            .join("bin")
+            .join(&exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
 

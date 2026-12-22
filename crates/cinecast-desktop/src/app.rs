@@ -586,6 +586,25 @@ impl CineCastApp {
                         }
                     }
                 }
+                HostEvent::Status(msg) => {
+                    let localized = match msg.as_str() {
+                        "Downloading FFmpeg (first-time setup)..." => self.t(
+                            "Downloading FFmpeg (first-time setup)...",
+                            "Завантаження FFmpeg (перший запуск)...",
+                        ),
+                        "FFmpeg ready" => self.t("FFmpeg ready", "FFmpeg готовий"),
+                        "Downloading Cloudflare Tunnel (first-time setup)..." => self.t(
+                            "Downloading Cloudflare Tunnel (first-time setup)...",
+                            "Завантаження Cloudflare Tunnel (перший запуск)...",
+                        ),
+                        "Cloudflare Tunnel ready" => self.t(
+                            "Cloudflare Tunnel ready",
+                            "Cloudflare Tunnel готовий",
+                        ),
+                        _ => msg.as_str(),
+                    };
+                    self.show_toast(localized);
+                }
                 HostEvent::Error(msg) => {
                     let friendly = crate::core::errors::humanize_error(&msg, self.config.lang);
                     if self.host_screen_starting {

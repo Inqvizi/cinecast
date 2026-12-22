@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.5",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.6",
             title: "Що нового в CineCast",
             items: &[
+                "Автоматичне дозавантаження FFmpeg, FFprobe та Cloudflare Tunnel при першому використанні (без winget і консолей).",
+                "Легкий інсталятор (~39 МБ): завантажені утиліти зберігаються в папці програми й не перекачуються при оновленні.",
                 "Автоперезапуск програми одразу після тихого оновлення в 1 клік.",
-                "Окрема плавна анімація завантаження всередині кнопки «Оновлення».",
-                "Вікно «Що нового» одразу після оновлення (працює офлайн).",
-                "Перегляд нативної трансляції екрана в браузері (mpegts.js).",
+                "Плавна 60 fps анімація завантаження всередині кнопки «Оновлення».",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.5",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.6",
             title: "What's New in CineCast",
             items: &[
+                "Automatic on-demand download of FFmpeg, FFprobe, and Cloudflare Tunnel on first use (no winget or console windows).",
+                "Lightweight installer (~39 MB): downloaded tools persist across app updates without re-downloading.",
                 "Automatic relaunch immediately after 1-click silent updates.",
-                "Dedicated smooth progress animation inside the Update button.",
-                "Offline What's New dialog shown once after upgrading.",
-                "Watch native desktop Screen Share live inside any browser (mpegts.js).",
+                "Smooth 60 fps progress animation inside the Update button.",
             ],
         },
     }
