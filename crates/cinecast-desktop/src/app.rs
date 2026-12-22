@@ -3120,8 +3120,20 @@ impl CineCastApp {
                                                     .text_xs()
                                                     .text_color(c(if selected { TEXT_PRIMARY } else { TEXT_SECONDARY }))
                                                     .cursor_pointer()
-                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.screen_source = "desktop".to_string();
+                                                        if this.host_screen_active && !this.host_screen_starting {
+                                                            if let Some(host) = &this.host {
+                                                                this.host_screen_starting = true;
+                                                                this.host_screen_error = None;
+                                                                host.send(HostCommand::StartScreen {
+                                                                    height: this.screen_height,
+                                                                    fps: this.screen_fps,
+                                                                    bitrate_mbps: this.screen_bitrate_mbps,
+                                                                    source: "desktop".to_string(),
+                                                                });
+                                                            }
+                                                        }
                                                         cx.notify();
                                                     }))
                                                     .child(self.t("Full Screen (DXGI)", "Весь екран (DXGI)"))
@@ -3147,6 +3159,18 @@ impl CineCastApp {
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.screen_source = val.clone();
+                                                        if this.host_screen_active && !this.host_screen_starting {
+                                                            if let Some(host) = &this.host {
+                                                                this.host_screen_starting = true;
+                                                                this.host_screen_error = None;
+                                                                host.send(HostCommand::StartScreen {
+                                                                    height: this.screen_height,
+                                                                    fps: this.screen_fps,
+                                                                    bitrate_mbps: this.screen_bitrate_mbps,
+                                                                    source: val.clone(),
+                                                                });
+                                                            }
+                                                        }
                                                         cx.notify();
                                                     }))
                                                     .child(short)
@@ -3177,6 +3201,18 @@ impl CineCastApp {
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.screen_height = h;
+                                                        if this.host_screen_active && !this.host_screen_starting {
+                                                            if let Some(host) = &this.host {
+                                                                this.host_screen_starting = true;
+                                                                this.host_screen_error = None;
+                                                                host.send(HostCommand::StartScreen {
+                                                                    height: h,
+                                                                    fps: this.screen_fps,
+                                                                    bitrate_mbps: this.screen_bitrate_mbps,
+                                                                    source: this.screen_source.clone(),
+                                                                });
+                                                            }
+                                                        }
                                                         cx.notify();
                                                     }))
                                                     .child(format!("{h}p"))
@@ -3200,6 +3236,18 @@ impl CineCastApp {
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.screen_fps = f;
+                                                        if this.host_screen_active && !this.host_screen_starting {
+                                                            if let Some(host) = &this.host {
+                                                                this.host_screen_starting = true;
+                                                                this.host_screen_error = None;
+                                                                host.send(HostCommand::StartScreen {
+                                                                    height: this.screen_height,
+                                                                    fps: f,
+                                                                    bitrate_mbps: this.screen_bitrate_mbps,
+                                                                    source: this.screen_source.clone(),
+                                                                });
+                                                            }
+                                                        }
                                                         cx.notify();
                                                     }))
                                                     .child(format!("{f} fps"))
@@ -3229,6 +3277,18 @@ impl CineCastApp {
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.screen_bitrate_mbps = b;
+                                                    if this.host_screen_active && !this.host_screen_starting {
+                                                        if let Some(host) = &this.host {
+                                                            this.host_screen_starting = true;
+                                                            this.host_screen_error = None;
+                                                            host.send(HostCommand::StartScreen {
+                                                                height: this.screen_height,
+                                                                fps: this.screen_fps,
+                                                                bitrate_mbps: b,
+                                                                source: this.screen_source.clone(),
+                                                            });
+                                                        }
+                                                    }
                                                     cx.notify();
                                                 }))
                                                 .child(format!("{b}M"))

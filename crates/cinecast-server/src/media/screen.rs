@@ -240,7 +240,8 @@ async fn spawn_capture_ffmpeg(
     }
 
     #[cfg(windows)]
-    if window_title.is_none() {
+    {
+        let crop_region = window_title.and_then(find_window_rect);
         if let Ok(mut child) = try_spawn_ddagrab(
             ffmpeg_path,
             encoder,
@@ -250,11 +251,19 @@ async fn spawn_capture_ffmpeg(
             &maxrate,
             &bufsize,
             &gop,
+            crop_region,
         ) {
             // Give ddagrab a brief moment to initialize DXGI; fall back to gdigrab if it exits early.
             tokio::time::sleep(std::time::Duration::from_millis(350)).await;
             match child.try_wait() {
-                Ok(None) => return Ok((child, "ddagrab")),
+                Ok(None) => {
+                    let backend = if window_title.is_some() {
+                        "ddagrab-win"
+                    } else {
+                        "ddagrab"
+                    };
+                    return Ok((child, backend));
+                }
                 _ => warn!("ddagrab exited early, falling back to gdigrab"),
             }
         } else {
@@ -271,11 +280,32 @@ async fn spawn_capture_ffmpeg(
 
     #[cfg(windows)]
     {
-        let input = match window_title {
-            Some(title) => format!("title={title}"),
-            None => "desktop".to_string(),
-        };
-        cmd.args(["-f", "gdigrab", "-framerate", &fps_str, "-i", &input]);
+        if let Some(title) = window_title {
+            if let Some((x, y, w, h)) = find_window_rect(title) {
+                let ox = x.to_string();
+                let oy = y.to_string();
+                let vs = format!("{w}x{h}");
+                cmd.args([
+                    "-f",
+                    "gdigrab",
+                    "-framerate",
+                    &fps_str,
+                    "-offset_x",
+                    &ox,
+                    "-offset_y",
+                    &oy,
+                    "-video_size",
+                    &vs,
+                    "-i",
+                    "desktop",
+                ]);
+            } else {
+                let input = format!("title={title}");
+                cmd.args(["-f", "gdigrab", "-framerate", &fps_str, "-i", &input]);
+            }
+        } else {
+            cmd.args(["-f", "gdigrab", "-framerate", &fps_str, "-i", "desktop"]);
+        }
     }
     #[cfg(not(windows))]
     {
@@ -319,11 +349,16 @@ fn try_spawn_ddagrab(
     maxrate: &str,
     bufsize: &str,
     gop: &str,
+    crop_region: Option<(i32, i32, u32, u32)>,
 ) -> std::io::Result<tokio::process::Child> {
     let mut cmd = Command::new(ffmpeg_path);
     hide_console(&mut cmd);
+    let crop_stage = match crop_region {
+        Some((x, y, w, h)) => format!("crop={w}:{h}:{x}:{y},"),
+        None => String::new(),
+    };
     let filter = format!(
-        "ddagrab=framerate={fps},hwdownload,format=bgra,scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
+        "ddagrab=framerate={fps},hwdownload,format=bgra,{crop_stage}scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
     );
     cmd.args(["-filter_complex", &filter]);
     append_low_latency_mpegts_args(&mut cmd, encoder, maxrate, bufsize, gop);
@@ -332,6 +367,104 @@ fn try_spawn_ddagrab(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
+}
+
+/// Clamps a window rectangle `(left, top, right, bottom)` to primary screen bounds
+/// and aligns origin and size to even integers (required by `yuv420p`).
+#[allow(dead_code)]
+fn clamp_and_align_rect(
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    screen_w: i32,
+    screen_h: i32,
+) -> Option<(i32, i32, u32, u32)> {
+    if screen_w < 64 || screen_h < 64 {
+        return None;
+    }
+    let x1 = left.clamp(0, screen_w);
+    let y1 = top.clamp(0, screen_h);
+    let x2 = right.clamp(0, screen_w);
+    let y2 = bottom.clamp(0, screen_h);
+    let raw_w = x2 - x1;
+    let raw_h = y2 - y1;
+    if raw_w < 64 || raw_h < 64 {
+        return None;
+    }
+    let x = x1 & !1;
+    let y = y1 & !1;
+    let w = (raw_w & !1) as u32;
+    let h = (raw_h & !1) as u32;
+    Some((x, y, w.max(64), h.max(64)))
+}
+
+#[cfg(windows)]
+fn find_window_rect(target_title: &str) -> Option<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::{
+        Foundation::{BOOL, HWND, LPARAM, RECT},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsIconic,
+            IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+        },
+    };
+
+    struct SearchState<'a> {
+        needle: &'a str,
+        exact_rect: Option<RECT>,
+        partial_rect: Option<RECT>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let state = &mut *(lparam as *mut SearchState<'_>);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..len as usize]);
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return 1;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return 1;
+        }
+        if trimmed.eq_ignore_ascii_case(state.needle) {
+            state.exact_rect = Some(rect);
+            return 0; // stop early on exact match
+        }
+        if state.partial_rect.is_none()
+            && trimmed
+                .to_ascii_lowercase()
+                .contains(&state.needle.to_ascii_lowercase())
+        {
+            state.partial_rect = Some(rect);
+        }
+        1
+    }
+
+    let mut state = SearchState {
+        needle: target_title.trim(),
+        exact_rect: None,
+        partial_rect: None,
+    };
+    unsafe {
+        EnumWindows(Some(enum_proc), &mut state as *mut SearchState<'_> as LPARAM);
+    }
+    let rect = state.exact_rect.or(state.partial_rect)?;
+    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    clamp_and_align_rect(rect.left, rect.top, rect.right, rect.bottom, screen_w, screen_h)
 }
 
 fn append_low_latency_mpegts_args(
@@ -425,5 +558,15 @@ mod tests {
         let mgr = ScreenStreamManager::new();
         assert!(!mgr.status().await.active);
         assert!(mgr.subscribe().await.is_err());
+    }
+
+    #[test]
+    fn clamps_and_aligns_window_rect_to_even_bounds() {
+        assert_eq!(
+            clamp_and_align_rect(-15, 21, 1935, 1085, 1920, 1080),
+            Some((0, 20, 1920, 1058))
+        );
+        assert_eq!(clamp_and_align_rect(100, 100, 120, 120, 1920, 1080), None);
+        assert_eq!(clamp_and_align_rect(0, 0, 500, 500, 0, 0), None);
     }
 }
