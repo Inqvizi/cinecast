@@ -3547,7 +3547,9 @@ impl Render for CineCastApp {
                     .justify_center()
                     .child(
                         div()
-                            .w(px(440.0))
+                            .w(px(500.0))
+                            .max_w(px(500.0))
+                            .overflow_hidden()
                             .p(px(20.0))
                             .rounded(px(6.0))
                             .border_1()
@@ -3601,7 +3603,12 @@ impl Render for CineCastApp {
                                                     .flex_shrink_0()
                                                     .bg(c(ACCENT)),
                                             )
-                                            .child(*item)
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(*item),
+                                            )
                                     })),
                             )
                             .child(
