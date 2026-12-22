@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.10",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.11",
             title: "Що нового в CineCast",
             items: &[
-                "Автоматичний retry Cloudflare Tunnel (до 3 спроб) і режим --protocol http2 для стабільного підключення.",
-                "Візуальний вибір вікон та екрана з живими превʼю (вкладки «Вікно» і «Весь екран»).",
-                "Перемикання вікон, якості, FPS і бітрейту в 1 клік прямо під час трансляції.",
-                "Виправлено чорний екран під час захоплення окремих вікон.",
+                "Автовизначення мереж у вікні «Посилання»: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole (TCP 38420).",
+                "Копіювання потрібного прямого посилання в 1 клік + кнопка «Оновити».",
+                "Автоматичний retry Cloudflare Tunnel (до 3 спроб) і режим --protocol http2.",
+                "Візуальний вибір вікон та екрана з живими превʼю.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.10",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.11",
             title: "What's New in CineCast",
             items: &[
-                "Automatic Cloudflare Tunnel retry (up to 3 attempts) with --protocol http2 for reliable connections.",
-                "Visual window & screen picker grid with live thumbnails (Windows / Entire Screen tabs).",
-                "1-click live switching of windows, resolution, FPS, and bitrate while streaming.",
-                "Fixed black screen when capturing individual windows.",
+                "Auto-detection in Share panel: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole (TCP 38420).",
+                "1-click copy for any direct link plus a live Refresh button.",
+                "Automatic Cloudflare Tunnel retry (up to 3 attempts) with --protocol http2.",
+                "Visual window & screen picker grid with live thumbnails.",
             ],
         },
     }

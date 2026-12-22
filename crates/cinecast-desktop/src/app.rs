@@ -2346,7 +2346,7 @@ impl CineCastApp {
                 .child(self.t("Starting host server...", "Запуск сервера хоста..."));
         };
 
-        let lan_url = info.primary_lan_url();
+        let network_links = info.network_links.clone();
         let tunnel_active = matches!(self.host_tunnel, TunnelStatus::Active { .. });
         let tunnel_url = match &self.host_tunnel {
             TunnelStatus::Active { url } => Some(format!(
@@ -2399,30 +2399,78 @@ impl CineCastApp {
             )
             .child(
                 div()
-                    .id("share-copy-lan")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_MUTED))
+                            .child(self.t("Direct / VPN / Porthole", "Прямі / VPN / Porthole")),
+                    )
+                    .child(
+                        div()
+                            .id("share-refresh-links")
+                            .text_xs()
+                            .text_color(c(ACCENT))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(info) = &mut this.host_info {
+                                    info.network_links =
+                                        cinecast_server::discover_network_links(
+                                            info.port,
+                                            &info.room_key,
+                                        );
+                                    info.lan_urls = info
+                                        .network_links
+                                        .iter()
+                                        .map(|l| l.url.clone())
+                                        .collect();
+                                }
+                                cx.notify();
+                            }))
+                            .child(self.t("Refresh", "Оновити")),
+                    ),
+            )
+            .children(network_links.into_iter().enumerate().map(|(idx, link)| {
+                let copy_url = link.url.clone();
+                let label = link.label.clone();
+                let label_msg = label.clone();
+                let ip = link.ip.clone();
+                let is_mesh = link.is_mesh;
+                div()
+                    .id(("share-copy-net", idx))
+                    .px(px(10.0))
                     .py(px(7.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(BORDER_ACTIVE))
+                    .border_color(c(if is_mesh { ACCENT } else { BORDER_ACTIVE }))
                     .bg(c(ELEVATED))
                     .flex()
                     .items_center()
-                    .justify_center()
+                    .justify_between()
+                    .gap(px(8.0))
                     .text_xs()
-                    .text_color(c(TEXT_PRIMARY))
                     .cursor_pointer()
                     .hover(|s| s.border_color(c(ACCENT)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(lan_url.clone()));
-                        let msg = this
-                            .t("LAN link copied to clipboard", "LAN-посилання скопійовано")
-                            .to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
+                        let msg = if this.config.lang == crate::core::i18n::Lang::Uk {
+                            format!("{label_msg} скопійовано")
+                        } else {
+                            format!("{label_msg} link copied")
+                        };
                         this.status_text = msg.clone();
                         this.show_toast(msg);
                         cx.notify();
                     }))
-                    .child(self.t("Copy LAN Link", "Копіювати LAN-лінк")),
-            )
+                    .child(
+                        div()
+                            .text_color(c(if is_mesh { ACCENT } else { TEXT_PRIMARY }))
+                            .child(label),
+                    )
+                    .child(div().text_color(c(TEXT_SECONDARY)).child(ip))
+            }))
             .child(
                 div()
                     .id("share-tunnel-toggle")

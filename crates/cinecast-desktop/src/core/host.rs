@@ -2,13 +2,14 @@ use std::{path::PathBuf, sync::mpsc as std_mpsc};
 
 use cinecast_server::{
     config::{resolve_binary, ServerConfig},
-    discover_lan_urls,
+    discover_lan_urls, discover_network_links,
     media::{probe::MediaInfo, ScreenStartOptions, ScreenStreamStatus},
     resolve_frontend_dir, run_embedded_server,
     server::auth::AuthRole,
     shutdown_and_cleanup,
     state::AppState,
     tunnel::TunnelStatus,
+    NetworkLink,
 };
 use tokio::sync::mpsc as tokio_mpsc;
 
@@ -21,6 +22,7 @@ pub struct HostInfo {
     pub room_key: String,
     pub room_pin: String,
     pub lan_urls: Vec<String>,
+    pub network_links: Vec<NetworkLink>,
 }
 
 impl HostInfo {
@@ -103,6 +105,7 @@ impl HostController {
                     room_key: state.config.room_key.clone(),
                     room_pin: state.config.room_pin.clone(),
                     lan_urls: discover_lan_urls(port, &state.config.room_key),
+                    network_links: discover_network_links(port, &state.config.room_key),
                 };
                 let _ = ev_tx.send(HostEvent::Started(info));
 
