@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.9",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.10",
             title: "Що нового в CineCast",
             items: &[
+                "Автоматичний retry Cloudflare Tunnel (до 3 спроб) і режим --protocol http2 для стабільного підключення.",
                 "Візуальний вибір вікон та екрана з живими превʼю (вкладки «Вікно» і «Весь екран»).",
                 "Перемикання вікон, якості, FPS і бітрейту в 1 клік прямо під час трансляції.",
-                "Виправлено чорний екран під час захоплення окремих вікон (DXGI crop + DWM fallback).",
-                "Автоматичне дозавантаження FFmpeg, FFprobe та Cloudflare Tunnel при першому використанні.",
+                "Виправлено чорний екран під час захоплення окремих вікон.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.9",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.10",
             title: "What's New in CineCast",
             items: &[
+                "Automatic Cloudflare Tunnel retry (up to 3 attempts) with --protocol http2 for reliable connections.",
                 "Visual window & screen picker grid with live thumbnails (Windows / Entire Screen tabs).",
                 "1-click live switching of windows, resolution, FPS, and bitrate while streaming.",
-                "Fixed black screen when capturing individual windows (DXGI region crop + DWM fallback).",
-                "Automatic on-demand download of FFmpeg, FFprobe, and Cloudflare Tunnel on first use.",
+                "Fixed black screen when capturing individual windows.",
             ],
         },
     }

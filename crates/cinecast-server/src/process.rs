@@ -16,9 +16,9 @@ pub fn hide_console(_cmd: &mut tokio::process::Command) {}
 
 /// Tracks all spawned child processes (ffmpeg, ffprobe, cloudflared) so they can
 /// be cleanly terminated on media switch or application shutdown.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ProcessRegistry {
-    children: Mutex<HashMap<String, Child>>,
+    children: std::sync::Arc<Mutex<HashMap<String, Child>>>,
 }
 
 impl ProcessRegistry {

@@ -56,51 +56,100 @@ impl TunnelManager {
             *guard = TunnelStatus::Starting;
         }
 
-        let target = format!("http://127.0.0.1:{port}");
-        let mut cmd = Command::new(cloudflared_path);
-        hide_console(&mut cmd);
-        let mut child = cmd
-            .args(["tunnel", "--url", &target, "--no-autoupdate"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|err| AppError::Internal(format!("failed to start cloudflared: {err}")))?;
+        const MAX_ATTEMPTS: u32 = 3;
+        let manager = std::sync::Arc::clone(self);
+        let cf_path = cloudflared_path.to_string();
+        let procs = processes.clone();
 
-        let stderr = child.stderr.take();
-        processes.register("cloudflared".into(), child).await;
+        tokio::spawn(async move {
+            let target = format!("http://127.0.0.1:{port}");
+            let mut last_err = String::from("cloudflared exited before publishing URL");
 
-        if let Some(stderr_pipe) = stderr {
-            let manager = std::sync::Arc::clone(self);
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr_pipe).lines();
+            for attempt in 1..=MAX_ATTEMPTS {
+                // Respect manual stop between retries.
+                if !matches!(*manager.status.read().await, TunnelStatus::Starting) {
+                    return;
+                }
+
+                let mut cmd = Command::new(&cf_path);
+                hide_console(&mut cmd);
+                let spawned = cmd
+                    .args([
+                        "tunnel",
+                        "--url",
+                        &target,
+                        "--protocol",
+                        "http2",
+                        "--no-autoupdate",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn();
+
+                let mut child = match spawned {
+                    Ok(c) => c,
+                    Err(err) => {
+                        let mut guard = manager.status.write().await;
+                        *guard = TunnelStatus::Error {
+                            message: format!("failed to start cloudflared: {err}"),
+                        };
+                        return;
+                    }
+                };
+
+                let stderr = child.stderr.take();
+                procs.register("cloudflared".into(), child).await;
+
                 let mut found = false;
-                let mut last_err_line: Option<String> = None;
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if !found {
-                        if let Some(url) = extract_tunnel_url(&line) {
-                            info!(url = %url, "cloudflared quick tunnel active");
-                            let mut guard = manager.status.write().await;
-                            *guard = TunnelStatus::Active { url };
-                            found = true;
-                        } else if line.contains("ERR ") || line.contains("failed to ") {
-                            last_err_line = Some(line);
+                let mut attempt_err: Option<String> = None;
+
+                if let Some(stderr_pipe) = stderr {
+                    let mut lines = BufReader::new(stderr_pipe).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if !found {
+                            if let Some(url) = extract_tunnel_url(&line) {
+                                info!(url = %url, attempt, "cloudflared quick tunnel active");
+                                let mut guard = manager.status.write().await;
+                                *guard = TunnelStatus::Active { url };
+                                found = true;
+                            } else if line.contains("ERR ") || line.contains("failed to ") {
+                                attempt_err = Some(line);
+                            }
                         }
-                    }
-                    // Keep draining stderr until EOF so cloudflared doesn't hit BrokenPipe.
-                }
-                if !found {
-                    let mut guard = manager.status.write().await;
-                    if matches!(*guard, TunnelStatus::Starting) {
-                        warn!("cloudflared exited before publishing a trycloudflare URL");
-                        let msg = last_err_line
-                            .unwrap_or_else(|| "cloudflared exited before publishing URL".into());
-                        *guard = TunnelStatus::Error { message: msg };
+                        // Keep draining stderr until EOF so cloudflared doesn't hit BrokenPipe.
                     }
                 }
-            });
-        }
+
+                if found {
+                    return;
+                }
+
+                if let Some(err_line) = attempt_err {
+                    last_err = err_line;
+                }
+
+                let is_retryable = last_err.contains("deadline exceeded")
+                    || last_err.contains("Timeout")
+                    || last_err.contains("timeout")
+                    || last_err.contains("connection reset");
+
+                if attempt < MAX_ATTEMPTS && is_retryable {
+                    warn!(attempt, error = %last_err, "cloudflared timed out, retrying...");
+                    procs.kill_by_key("cloudflared").await;
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    continue;
+                }
+                break;
+            }
+
+            let mut guard = manager.status.write().await;
+            if matches!(*guard, TunnelStatus::Starting) {
+                warn!(error = %last_err, "cloudflared exited before publishing a trycloudflare URL");
+                *guard = TunnelStatus::Error { message: last_err };
+            }
+        });
 
         Ok(self.status().await)
     }
