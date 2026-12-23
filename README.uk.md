@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Інсталятор (Рекомендовано)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-Setup.exe) (GPUI десктоп із автооновленням, `~61 МБ RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + вшитий веб-інтерфейс) |
+| **Інсталятор (Рекомендовано)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-Setup.exe) (GPUI десктоп із автооновленням, `~61 МБ RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + вшитий веб-інтерфейс) |
 | **Браузерний глядач** | Встановлювати не потрібно — просто відкрий посилання-запрошення |
 
 Не впевнений, що качати друзям? Запускати CineCast обов'язково **лише хосту** — друзі можуть дивитися прямо в браузері (без встановлення!) або розпакувати `CineCast-GPUI-Win64.zip` для нативного DirectX 11 перегляду (**~62 МБ RAM**, без транскоду й із низьколатентним стрімом екрана).
@@ -117,7 +117,7 @@ flowchart LR
 
 ## Встановлення
 
-- **Хост (Windows 10/11 x64):** завантаж [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-Setup.exe) (`39.27 MB` NSIS інсталятор, включає `cinecast-desktop.exe` + `libmpv-2.dll` + вшитий веб-інтерфейс) і запусти. Права адміністратора не потрібні (встановлення в `%LOCALAPPDATA%\Programs\CineCast`).
+- **Хост (Windows 10/11 x64):** завантаж [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-Setup.exe) (`39.27 MB` NSIS інсталятор, включає `cinecast-desktop.exe` + `libmpv-2.dll` + вшитий веб-інтерфейс) і запусти. Права адміністратора не потрібні (встановлення в `%LOCALAPPDATA%\Programs\CineCast`).
 - **Автоматичне встановлення утиліт (без ручного налаштування):** при першому використанні CineCast сам у фоні завантажує компактні офіційні білди `ffmpeg` / `ffprobe` та `cloudflared` у `%LOCALAPPDATA%\Programs\CineCast\bin` (якщо вони вже є в `PATH` або `CINECAST_*`, використовуються наявні). Завантажені утиліти не перекачуються при оновленні апки.
 - **Друзі (браузер):** просто відкривають посилання — ставити нічого не треба.
 - **Друзі (десктоп-апка):** качають `CineCast-Setup.exe` або `CineCast-GPUI-Win64.zip` із GitHub Releases для нативного `~61 МБ RAM` DirectX 11 перегляду без транскоду та низьколатентного стріму екрана.

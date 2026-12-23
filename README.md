@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
+| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
 
 Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
@@ -117,7 +117,7 @@ flowchart LR
 
 ## Install
 
-- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.14/CineCast-Setup.exe) (39.27 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
+- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.15/CineCast-Setup.exe) (39.27 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
 - **Automatic tools setup (zero manual install):** On first use, CineCast automatically downloads lightweight official builds of `ffmpeg` / `ffprobe` and `cloudflared` into `%LOCALAPPDATA%\Programs\CineCast\bin` in the background (existing `PATH` or `CINECAST_*` overrides are reused if present). Downloaded tools persist across app updates.
 - **Friends (Browser):** Just open the invite link — nothing to install.
 - **Friends (Desktop App):** Download `CineCast-Setup.exe` or `CineCast-GPUI-Win64.zip` from GitHub Releases for native `~61 MB RAM` DirectX 11 playback with zero transcoding and low-latency screen share.

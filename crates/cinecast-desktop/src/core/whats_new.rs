@@ -15,23 +15,23 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.14",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.15",
             title: "Що нового в CineCast",
             items: &[
+                "Додано автоматичне логування крашів у %LOCALAPPDATA%\\Programs\\CineCast\\crash.log (із точним місцем і backtrace).",
                 "Виправлено record_pong(): випадкові стрибки пінгу більше не збивають clock_offset_ms і Drift.",
-                "Прибрано «залипання» червоної крапки після HardSeek (повернуто чутливі пороги 0.3 с / 1.5 с і паузу 0.9 с).",
-                "Дедуплікація команд set_speed / set_pause / set_volume у libmpv (без зайвого спаму).",
+                "Прибрано «залипання» червоної крапки після HardSeek.",
                 "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.14",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.15",
             title: "What's New in CineCast",
             items: &[
+                "Added automatic crash logging to %LOCALAPPDATA%\\Programs\\CineCast\\crash.log (panic message + full backtrace).",
                 "Fixed record_pong(): sudden RTT spikes no longer corrupt clock_offset_ms or Drift.",
-                "Fixed stuck red dot after HardSeek (restored responsive 0.3 s / 1.5 s thresholds and 0.9 s cooldown).",
-                "Kept deduplicated set_speed / set_pause / set_volume calls inside libmpv.",
+                "Fixed stuck red dot after HardSeek.",
                 "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
             ],
         },
