@@ -144,7 +144,7 @@ pub async fn stream_media(
 /// on Tokio's blocking pool with bounded channel backpressure.
 /// Avoids Windows `FILE_FLAG_OVERLAPPED` / `ERROR_IO_PENDING` aborts inside `std`
 /// (`0xc0000409` `Handle::synchronous_read`) when disks spike under heavy load.
-fn stream_file_range_body(path: PathBuf, start: u64, total_len: u64) -> Body {
+pub(crate) fn stream_file_range_body(path: PathBuf, start: u64, total_len: u64) -> Body {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
 
     tokio::task::spawn_blocking(move || {

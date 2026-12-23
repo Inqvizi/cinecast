@@ -15,22 +15,22 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.16",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.17",
             title: "Що нового в CineCast",
             items: &[
-                "Виправлено критичний краш 0xc0000409 (Handle::synchronous_read) при навантаженні на диск під час роздачі фільму.",
-                "Потокове читання файлів переведено на безпечний пул spawn_blocking із контролем пам'яті.",
+                "Повністю прибрано tokio::fs::File::open у сервері (включаючи завантаження інсталятора): 0 ризику крашу 0xc0000409 (Handle::synchronous_read).",
+                "Потокове читання файлів працює через безпечний пул spawn_blocking із контролем пам'яті.",
                 "Автоматичне логування крашів у %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
                 "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.16",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.17",
             title: "What's New in CineCast",
             items: &[
-                "Fixed critical 0xc0000409 crash (Handle::synchronous_read) triggered under disk load while hosting movies.",
-                "Switched file streaming to safe non-overlapped std::fs::File reads on spawn_blocking with bounded backpressure.",
+                "Removed the last tokio::fs::File::open in the server (installer download route): zero remaining Handle::synchronous_read abort risk.",
+                "All file streaming runs via safe non-overlapped std::fs::File reads on spawn_blocking.",
                 "Automatic crash logging to %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
                 "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
             ],

@@ -4,7 +4,6 @@ pub mod room;
 pub mod ws;
 
 use axum::{
-    body::Body,
     extract::State,
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
@@ -13,8 +12,6 @@ use axum::{
 };
 use rust_embed::Embed;
 use serde::Serialize;
-use tokio::fs::File;
-use tokio_util::io::ReaderStream;
 use tower_http::{
     cors::{Any, CorsLayer},
     trace::TraceLayer,
@@ -89,11 +86,11 @@ async fn download_desktop_handler() -> Result<Response, AppError> {
 }
 
 async fn stream_installer_file(path: &std::path::Path) -> Result<Response, AppError> {
-    let file = File::open(path)
+    let meta = tokio::fs::metadata(path)
         .await
         .map_err(|err| AppError::NotFound(format!("unable to open desktop installer: {err}")))?;
-    let len = file.metadata().await?.len();
-    let stream = ReaderStream::with_capacity(file, 64 * 1024);
+    let len = meta.len();
+    let body = media_routes::stream_file_range_body(path.to_path_buf(), 0, len);
 
     Ok((
         StatusCode::OK,
@@ -106,7 +103,7 @@ async fn stream_installer_file(path: &std::path::Path) -> Result<Response, AppEr
             (header::CONTENT_LENGTH, len.to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
-        Body::from_stream(stream),
+        body,
     )
         .into_response())
 }
