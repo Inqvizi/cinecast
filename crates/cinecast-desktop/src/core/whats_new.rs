@@ -15,23 +15,23 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.11",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.12",
             title: "Що нового в CineCast",
             items: &[
-                "Автовизначення мереж у вікні «Посилання»: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole (TCP 38420).",
-                "Копіювання потрібного прямого посилання в 1 клік + кнопка «Оновити».",
-                "Автоматичний retry Cloudflare Tunnel (до 3 спроб) і режим --protocol http2.",
+                "Плавніше відтворення фільмів: збільшено буфер libmpv (64 МБ → 128 МБ, readahead 30 с).",
+                "Прибрано зайві повторні виклики set_speed / set_pause / set_volume кожні 450 мс для усунення мікрофризів.",
+                "Автовизначення мереж у вікні «Посилання»: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
                 "Візуальний вибір вікон та екрана з живими превʼю.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.11",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.12",
             title: "What's New in CineCast",
             items: &[
-                "Auto-detection in Share panel: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole (TCP 38420).",
-                "1-click copy for any direct link plus a live Refresh button.",
-                "Automatic Cloudflare Tunnel retry (up to 3 attempts) with --protocol http2.",
+                "Smoother movie playback: increased libmpv cache buffer (64 MiB → 128 MiB, 30 s readahead).",
+                "Eliminated redundant set_speed / set_pause / set_volume calls every 450 ms to reduce micro-stutters.",
+                "Auto-detection in Share panel: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
                 "Visual window & screen picker grid with live thumbnails.",
             ],
         },

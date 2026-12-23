@@ -399,9 +399,9 @@ fn run_libmpv_worker(
             ("keep-open", "yes"),
             ("force-seekable", "yes"),
             ("demuxer-seekable-cache", "yes"),
-            ("demuxer-max-bytes", "64MiB"),
-            ("demuxer-max-back-bytes", "16MiB"),
-            ("demuxer-readahead-secs", "20"),
+            ("demuxer-max-bytes", "128MiB"),
+            ("demuxer-max-back-bytes", "32MiB"),
+            ("demuxer-readahead-secs", "30"),
             ("audio-display", "no"),
             ("video-timing-offset", "0"),
         ] {
@@ -450,6 +450,9 @@ fn run_libmpv_worker(
         let sw_format = CString::new("bgr0").expect("bgr0");
         let mut last_snap_at = std::time::Instant::now();
         let mut last_seek_at: Option<std::time::Instant> = None;
+        let mut last_pause: Option<bool> = None;
+        let mut last_speed: Option<f64> = None;
+        let mut last_volume: Option<f64> = None;
 
         'main: loop {
             // Drain commands first so play/pause/seek feel instant.
@@ -480,6 +483,9 @@ fn run_libmpv_worker(
                             "volume",
                             &format!("{:.0}", volume.clamp(0.0, 100.0)),
                         );
+                        last_pause = Some(paused);
+                        last_speed = Some(1.0);
+                        last_volume = Some(volume.clamp(0.0, 100.0));
                         let is_live_stream = url.contains("/api/screen/stream.ts");
                         if is_live_stream {
                             set_prop(&mpv_set_property_string, ctx, "cache", "no");
@@ -487,7 +493,7 @@ fn run_libmpv_worker(
                             set_prop(&mpv_set_property_string, ctx, "video-sync", "desync");
                         } else {
                             set_prop(&mpv_set_property_string, ctx, "cache", "yes");
-                            set_prop(&mpv_set_property_string, ctx, "demuxer-readahead-secs", "20");
+                            set_prop(&mpv_set_property_string, ctx, "demuxer-readahead-secs", "30");
                             set_prop(&mpv_set_property_string, ctx, "video-sync", "audio");
                         }
                         let c_load = CString::new("loadfile").expect("loadfile");
@@ -520,12 +526,15 @@ fn run_libmpv_worker(
                         last_seek_at = None;
                     }
                     LibMpvCmd::SetPause(p) => {
-                        set_prop(
-                            &mpv_set_property_string,
-                            ctx,
-                            "pause",
-                            if p { "yes" } else { "no" },
-                        );
+                        if last_pause != Some(p) {
+                            last_pause = Some(p);
+                            set_prop(
+                                &mpv_set_property_string,
+                                ctx,
+                                "pause",
+                                if p { "yes" } else { "no" },
+                            );
+                        }
                     }
                     LibMpvCmd::Seek(t) => {
                         // Throttle retries with a 1.0s cooldown instead of permanently blocking the
@@ -548,15 +557,25 @@ fn run_libmpv_worker(
                         }
                     }
                     LibMpvCmd::SetSpeed(s) => {
-                        set_prop(&mpv_set_property_string, ctx, "speed", &format!("{s:.3}"));
+                        let changed = last_speed.is_none_or(|prev| (prev - s).abs() > 0.001);
+                        if changed {
+                            last_speed = Some(s);
+                            set_prop(&mpv_set_property_string, ctx, "speed", &format!("{s:.3}"));
+                        }
                     }
                     LibMpvCmd::SetVolume(v) => {
-                        set_prop(
-                            &mpv_set_property_string,
-                            ctx,
-                            "volume",
-                            &format!("{:.1}", v.clamp(0.0, 100.0)),
-                        );
+                        let clamped = v.clamp(0.0, 100.0);
+                        let changed =
+                            last_volume.is_none_or(|prev| (prev - clamped).abs() > 0.25);
+                        if changed {
+                            last_volume = Some(clamped);
+                            set_prop(
+                                &mpv_set_property_string,
+                                ctx,
+                                "volume",
+                                &format!("{clamped:.1}"),
+                            );
+                        }
                     }
                     LibMpvCmd::SetAudioTrack(id) => match id {
                         Some(tid) => {

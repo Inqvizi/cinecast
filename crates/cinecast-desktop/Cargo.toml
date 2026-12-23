@@ -1,6 +1,6 @@
 [package]
 name = "cinecast-desktop"
-version = "0.2.11"
+version = "0.2.12"
 edition = "2021"
 description = "Native GPUI + embedded libmpv desktop client for CineCast"
 
