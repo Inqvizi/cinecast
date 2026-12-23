@@ -8,11 +8,6 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncSeekExt},
-};
-use tokio_util::io::ReaderStream;
 
 use crate::{
     error::AppError,
@@ -92,10 +87,10 @@ pub async fn stream_media(
     }
 
     let path = state.media.source_path().await?;
-    let mut file = File::open(&path)
+    let meta = tokio::fs::metadata(&path)
         .await
         .map_err(|err| AppError::NotFound(format!("unable to open media file: {err}")))?;
-    let file_size = file.metadata().await?.len();
+    let file_size = meta.len();
     let content_type = content_type_for_path(&path);
 
     if let Some(range_raw) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
@@ -112,8 +107,7 @@ pub async fn stream_media(
         };
 
         let len = end.saturating_sub(start).saturating_add(1);
-        file.seek(SeekFrom::Start(start)).await?;
-        let stream = ReaderStream::with_capacity(file.take(len), STREAM_CHUNK_BYTES);
+        let body = stream_file_range_body(path, start, len);
 
         return Ok((
             StatusCode::PARTIAL_CONTENT,
@@ -127,12 +121,12 @@ pub async fn stream_media(
                 (header::CONTENT_LENGTH, len.to_string()),
                 (header::CACHE_CONTROL, "no-store".to_string()),
             ],
-            Body::from_stream(stream),
+            body,
         )
             .into_response());
     }
 
-    let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_BYTES);
+    let body = stream_file_range_body(path, 0, file_size);
     Ok((
         StatusCode::OK,
         [
@@ -141,9 +135,60 @@ pub async fn stream_media(
             (header::CONTENT_LENGTH, file_size.to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
-        Body::from_stream(stream),
+        body,
     )
         .into_response())
+}
+
+/// Streams a byte range from a local file using a plain synchronous `std::fs::File`
+/// on Tokio's blocking pool with bounded channel backpressure.
+/// Avoids Windows `FILE_FLAG_OVERLAPPED` / `ERROR_IO_PENDING` aborts inside `std`
+/// (`0xc0000409` `Handle::synchronous_read`) when disks spike under heavy load.
+fn stream_file_range_body(path: PathBuf, start: u64, total_len: u64) -> Body {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(4);
+
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Seek};
+        let mut file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = tx.blocking_send(Err(err));
+                return;
+            }
+        };
+        if start > 0 {
+            if let Err(err) = file.seek(SeekFrom::Start(start)) {
+                let _ = tx.blocking_send(Err(err));
+                return;
+            }
+        }
+        let mut remaining = total_len;
+        let mut buf = vec![0u8; STREAM_CHUNK_BYTES];
+        while remaining > 0 {
+            let to_read = (remaining as usize).min(buf.len());
+            match file.read(&mut buf[..to_read]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    remaining = remaining.saturating_sub(n as u64);
+                    if tx
+                        .blocking_send(Ok(axum::body::Bytes::copy_from_slice(&buf[..n])))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    let _ = tx.blocking_send(Err(err));
+                    break;
+                }
+            }
+        }
+    });
+
+    Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    }))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -442,11 +487,11 @@ fn content_type_for_path(path: &std::path::Path) -> &'static str {
 }
 
 async fn serve_file_with_mime(path: PathBuf, file_name: &str) -> Result<Response, AppError> {
-    let file = File::open(&path)
+    let meta = tokio::fs::metadata(&path)
         .await
         .map_err(|_| AppError::NotFound(format!("segment not ready: {file_name}")))?;
-    let len = file.metadata().await?.len();
-    let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_BYTES);
+    let len = meta.len();
+    let body = stream_file_range_body(path, 0, len);
 
     let content_type = if file_name.ends_with(".m3u8") {
         "application/vnd.apple.mpegurl"
@@ -471,7 +516,7 @@ async fn serve_file_with_mime(path: PathBuf, file_name: &str) -> Result<Response
             (header::CONTENT_LENGTH, len.to_string()),
             (header::CACHE_CONTROL, cache.to_string()),
         ],
-        Body::from_stream(stream),
+        body,
     )
         .into_response())
 }

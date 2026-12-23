@@ -15,23 +15,23 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.15",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.16",
             title: "Що нового в CineCast",
             items: &[
-                "Додано автоматичне логування крашів у %LOCALAPPDATA%\\Programs\\CineCast\\crash.log (із точним місцем і backtrace).",
-                "Виправлено record_pong(): випадкові стрибки пінгу більше не збивають clock_offset_ms і Drift.",
-                "Прибрано «залипання» червоної крапки після HardSeek.",
+                "Виправлено критичний краш 0xc0000409 (Handle::synchronous_read) при навантаженні на диск під час роздачі фільму.",
+                "Потокове читання файлів переведено на безпечний пул spawn_blocking із контролем пам'яті.",
+                "Автоматичне логування крашів у %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
                 "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.15",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.16",
             title: "What's New in CineCast",
             items: &[
-                "Added automatic crash logging to %LOCALAPPDATA%\\Programs\\CineCast\\crash.log (panic message + full backtrace).",
-                "Fixed record_pong(): sudden RTT spikes no longer corrupt clock_offset_ms or Drift.",
-                "Fixed stuck red dot after HardSeek.",
+                "Fixed critical 0xc0000409 crash (Handle::synchronous_read) triggered under disk load while hosting movies.",
+                "Switched file streaming to safe non-overlapped std::fs::File reads on spawn_blocking with bounded backpressure.",
+                "Automatic crash logging to %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
                 "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
             ],
         },
