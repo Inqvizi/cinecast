@@ -838,10 +838,11 @@ impl CineCastApp {
                             self.mpv.set_speed(speed);
                         }
                         DriftDecision::HardSeek { target_time, .. } => {
+                            self.last_sync_status = SyncStatus::Buffering;
                             self.mpv.set_speed(1.0);
                             self.mpv.seek_absolute(target_time);
                             self.sync_engine
-                                .suppress_remote_echo(Duration::from_millis(2500));
+                                .suppress_remote_echo(Duration::from_millis(900));
                         }
                     }
                 }

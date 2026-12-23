@@ -2,7 +2,7 @@
 ; Supports silent `/S` in-place upgrades triggered by the built-in 1-click updater.
 
 !define APP_NAME "CineCast"
-!define APP_VERSION "0.2.13"
+!define APP_VERSION "0.2.14"
 !define APP_EXE "cinecast-desktop.exe"
 !define INSTALL_DIR "$LOCALAPPDATA\Programs\CineCast"
 

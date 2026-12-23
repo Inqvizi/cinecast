@@ -15,23 +15,23 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.13",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.14",
             title: "Що нового в CineCast",
             items: &[
-                "Усунено петлю перемоток HardSeek: поріг синхронізації 0.5 с / 3.5 с, м'яка корекція 0.97x / 1.03x і пауза 2.5 с після seek.",
-                "Плавніше відтворення фільмів: буфер libmpv 128 МБ (readahead 30 с).",
-                "Дедуплікація команд set_speed / set_pause / set_volume у libmpv.",
+                "Виправлено record_pong(): випадкові стрибки пінгу більше не збивають clock_offset_ms і Drift.",
+                "Прибрано «залипання» червоної крапки після HardSeek (повернуто чутливі пороги 0.3 с / 1.5 с і паузу 0.9 с).",
+                "Дедуплікація команд set_speed / set_pause / set_volume у libmpv (без зайвого спаму).",
                 "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.13",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.14",
             title: "What's New in CineCast",
             items: &[
-                "Eliminated HardSeek keyframe loops: relaxed thresholds (0.5 s / 3.5 s), gentler soft-sync (0.97x / 1.03x), and 2.5 s post-seek cooldown.",
-                "Smoother movie playback with 128 MiB libmpv cache buffer (30 s readahead).",
-                "Deduplicated set_speed / set_pause / set_volume calls inside libmpv.",
+                "Fixed record_pong(): sudden RTT spikes no longer corrupt clock_offset_ms or Drift.",
+                "Fixed stuck red dot after HardSeek (restored responsive 0.3 s / 1.5 s thresholds and 0.9 s cooldown).",
+                "Kept deduplicated set_speed / set_pause / set_volume calls inside libmpv.",
                 "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
             ],
         },

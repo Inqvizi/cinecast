@@ -399,9 +399,9 @@ fn run_libmpv_worker(
             ("keep-open", "yes"),
             ("force-seekable", "yes"),
             ("demuxer-seekable-cache", "yes"),
-            ("demuxer-max-bytes", "128MiB"),
-            ("demuxer-max-back-bytes", "32MiB"),
-            ("demuxer-readahead-secs", "30"),
+            ("demuxer-max-bytes", "64MiB"),
+            ("demuxer-max-back-bytes", "16MiB"),
+            ("demuxer-readahead-secs", "20"),
             ("audio-display", "no"),
             ("video-timing-offset", "0"),
         ] {
@@ -493,7 +493,7 @@ fn run_libmpv_worker(
                             set_prop(&mpv_set_property_string, ctx, "video-sync", "desync");
                         } else {
                             set_prop(&mpv_set_property_string, ctx, "cache", "yes");
-                            set_prop(&mpv_set_property_string, ctx, "demuxer-readahead-secs", "30");
+                            set_prop(&mpv_set_property_string, ctx, "demuxer-readahead-secs", "20");
                             set_prop(&mpv_set_property_string, ctx, "video-sync", "audio");
                         }
                         let c_load = CString::new("loadfile").expect("loadfile");

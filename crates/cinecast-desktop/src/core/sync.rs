@@ -2,10 +2,10 @@ use std::time::{Duration, Instant};
 
 use crate::core::protocol::SyncStatus;
 
-const SYNCED_THRESHOLD_SEC: f64 = 0.50;
-const HARD_SEEK_THRESHOLD_SEC: f64 = 3.50;
-const SOFT_SYNC_SLOW: f64 = 0.97;
-const SOFT_SYNC_FAST: f64 = 1.03;
+const SYNCED_THRESHOLD_SEC: f64 = 0.30;
+const HARD_SEEK_THRESHOLD_SEC: f64 = 1.50;
+const SOFT_SYNC_SLOW: f64 = 0.95;
+const SOFT_SYNC_FAST: f64 = 1.05;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DriftDecision {
@@ -70,12 +70,15 @@ impl SyncEngine {
 
         let should_replace = match self.best_rtt_ms {
             None => true,
-            Some(best) => rtt <= best || self.sample_count >= 3,
+            Some(best) => {
+                let not_a_spike = rtt <= best.saturating_mul(2).max(best.saturating_add(25));
+                rtt <= best || (self.sample_count >= 6 && not_a_spike)
+            }
         };
         if should_replace {
             self.best_rtt_ms = Some(rtt);
             self.clock_offset_ms = offset;
-            if self.sample_count >= 3 {
+            if self.sample_count >= 6 {
                 self.sample_count = 0;
             }
         }
@@ -155,6 +158,13 @@ mod tests {
         engine.record_pong(3000, 3200, 3200); // rtt 200 (worse), ignored
         assert_eq!(engine.best_rtt_ms, Some(20));
         assert_eq!(engine.clock_offset_ms, 20);
+
+        // Even after many samples, a sudden spike must not corrupt clock offset.
+        for i in 0..8 {
+            engine.record_pong(4000 + i * 100, 4200 + i * 100, 4300 + i * 100);
+        }
+        assert_eq!(engine.best_rtt_ms, Some(20));
+        assert_eq!(engine.clock_offset_ms, 20);
     }
 
     #[test]
@@ -170,22 +180,22 @@ mod tests {
         assert_eq!(
             engine.evaluate_drift(10.8, 10.0, true),
             DriftDecision::SoftSync {
-                speed: 0.97,
+                speed: 0.95,
                 drift_ms: 800
             }
         );
         assert_eq!(
             engine.evaluate_drift(9.2, 10.0, true),
             DriftDecision::SoftSync {
-                speed: 1.03,
+                speed: 1.05,
                 drift_ms: -800
             }
         );
         assert_eq!(
-            engine.evaluate_drift(14.5, 10.0, true),
+            engine.evaluate_drift(12.5, 10.0, true),
             DriftDecision::HardSeek {
                 target_time: 10.0,
-                drift_ms: 4500
+                drift_ms: 2500
             }
         );
     }
