@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.12",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.13",
             title: "Що нового в CineCast",
             items: &[
-                "Плавніше відтворення фільмів: збільшено буфер libmpv (64 МБ → 128 МБ, readahead 30 с).",
-                "Прибрано зайві повторні виклики set_speed / set_pause / set_volume кожні 450 мс для усунення мікрофризів.",
-                "Автовизначення мереж у вікні «Посилання»: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
-                "Візуальний вибір вікон та екрана з живими превʼю.",
+                "Усунено петлю перемоток HardSeek: поріг синхронізації 0.5 с / 3.5 с, м'яка корекція 0.97x / 1.03x і пауза 2.5 с після seek.",
+                "Плавніше відтворення фільмів: буфер libmpv 128 МБ (readahead 30 с).",
+                "Дедуплікація команд set_speed / set_pause / set_volume у libmpv.",
+                "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.12",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.13",
             title: "What's New in CineCast",
             items: &[
-                "Smoother movie playback: increased libmpv cache buffer (64 MiB → 128 MiB, 30 s readahead).",
-                "Eliminated redundant set_speed / set_pause / set_volume calls every 450 ms to reduce micro-stutters.",
-                "Auto-detection in Share panel: Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
-                "Visual window & screen picker grid with live thumbnails.",
+                "Eliminated HardSeek keyframe loops: relaxed thresholds (0.5 s / 3.5 s), gentler soft-sync (0.97x / 1.03x), and 2.5 s post-seek cooldown.",
+                "Smoother movie playback with 128 MiB libmpv cache buffer (30 s readahead).",
+                "Deduplicated set_speed / set_pause / set_volume calls inside libmpv.",
+                "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
             ],
         },
     }

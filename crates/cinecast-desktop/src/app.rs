@@ -841,7 +841,7 @@ impl CineCastApp {
                             self.mpv.set_speed(1.0);
                             self.mpv.seek_absolute(target_time);
                             self.sync_engine
-                                .suppress_remote_echo(Duration::from_millis(900));
+                                .suppress_remote_echo(Duration::from_millis(2500));
                         }
                     }
                 }
