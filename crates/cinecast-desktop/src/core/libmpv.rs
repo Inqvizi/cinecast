@@ -85,6 +85,7 @@ pub enum LibMpvCmd {
     AddSubtitle(String),
     SetSubDelay(f64),
     SetSubScale(f64),
+    SetCacheMb(u32),
     Stop,
     Shutdown,
 }
@@ -271,6 +272,10 @@ impl LibMpvPlayer {
 
     pub fn set_sub_scale(&self, scale: f64) {
         self.send(LibMpvCmd::SetSubScale(scale.clamp(0.5, 2.0)));
+    }
+
+    pub fn set_cache_mb(&self, mb: u32) {
+        self.send(LibMpvCmd::SetCacheMb(mb.clamp(32, 256)));
     }
 
     pub fn stop(&mut self) {
@@ -612,6 +617,22 @@ fn run_libmpv_worker(
                             ctx,
                             "sub-scale",
                             &format!("{s:.2}"),
+                        );
+                    }
+                    LibMpvCmd::SetCacheMb(mb) => {
+                        let clamped = mb.clamp(32, 256);
+                        let back = (clamped / 4).max(8);
+                        set_prop(
+                            &mpv_set_property_string,
+                            ctx,
+                            "demuxer-max-bytes",
+                            &format!("{clamped}MiB"),
+                        );
+                        set_prop(
+                            &mpv_set_property_string,
+                            ctx,
+                            "demuxer-max-back-bytes",
+                            &format!("{back}MiB"),
                         );
                     }
                     LibMpvCmd::Stop => {

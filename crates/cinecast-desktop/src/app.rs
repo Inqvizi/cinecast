@@ -26,8 +26,8 @@ use crate::{
         ws_client::{WsCommand, WsEvent, WsWorker},
     },
     ui::theme::{
-        c, ACCENT, ACCENT_HOVER, ACCENT_SOFT, BG, BORDER, BORDER_ACTIVE, ELEVATED, HOVER,
-        STATUS_ERR, STATUS_OK, STATUS_WARN, SURFACE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+        c, AccentPalette, AccentPreset, BG, BORDER, BORDER_ACTIVE, ELEVATED, HOVER, STATUS_ERR,
+        STATUS_OK, STATUS_WARN, SURFACE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     },
 };
 
@@ -42,6 +42,7 @@ pub enum ActiveDrawer {
     Join,
     Hud,
     Tracks,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub enum TextFieldTarget {
     Url,
     Pin,
     Name,
+    CustomDomain,
 }
 
 #[derive(Debug)]
@@ -74,6 +76,7 @@ pub struct CineCastApp {
     url_input: String,
     pin_input: String,
     name_input: String,
+    custom_domain_input: String,
 
     connected: bool,
     authenticated: bool,
@@ -178,6 +181,9 @@ impl CineCastApp {
             .map(|r| r.url.clone())
             .unwrap_or_else(|| "http://127.0.0.1:38420".to_string());
         let name_input = config.display_name.clone();
+        let custom_domain_input = config.custom_domain.clone();
+        let mut sync_engine = SyncEngine::new();
+        sync_engine.relaxed = config.relaxed_sync;
         let (picker_tx, picker_rx) = std_mpsc::channel();
         let (update_tx, update_rx) = std_mpsc::channel();
         let (screen_sources_tx, screen_sources_rx) = std_mpsc::channel();
@@ -221,6 +227,7 @@ impl CineCastApp {
             url_input: default_url,
             pin_input: String::new(),
             name_input,
+            custom_domain_input,
             connected: false,
             authenticated: false,
             is_remote_viewer: false,
@@ -232,7 +239,7 @@ impl CineCastApp {
             status_text,
             room_state: RoomState::default(),
             participants: Vec::new(),
-            sync_engine: SyncEngine::new(),
+            sync_engine,
             last_drift_ms: 0,
             last_sync_status: SyncStatus::Synced,
             ws: None,
@@ -281,6 +288,10 @@ impl CineCastApp {
             toast: None,
             is_fullscreen: false,
         }
+    }
+
+    fn accent(&self) -> AccentPalette {
+        self.config.accent.palette()
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
@@ -777,6 +788,7 @@ impl CineCastApp {
                 ) {
                     Ok(()) => {
                         self.loaded_revision = self.room_state.media_revision;
+                        self.mpv.set_cache_mb(self.config.cache_mb);
                         self.mpv.set_sub_scale(self.config.sub_scale);
                         self.mpv.set_sub_delay(self.config.sub_offset);
                         self.sync_engine
@@ -870,7 +882,8 @@ impl CineCastApp {
             && !self.dragging_timeline
             && !self.dragging_volume;
         let should_hide = can_autohide
-            && self.last_mouse_move_at.elapsed() >= Duration::from_millis(3000);
+            && self.config.autohide_ms > 0
+            && self.last_mouse_move_at.elapsed() >= Duration::from_millis(self.config.autohide_ms);
         if should_hide != self.controls_hidden {
             self.controls_hidden = should_hide;
             dirty = true;
@@ -933,7 +946,13 @@ impl CineCastApp {
             if key == "enter" {
                 self.active_input = None;
                 self.input_select_all = false;
-                self.connect_remote();
+                if matches!(target, TextFieldTarget::CustomDomain)
+                    || self.drawer == ActiveDrawer::Settings
+                {
+                    self.sync_input_to_config(target);
+                } else {
+                    self.connect_remote();
+                }
                 cx.notify();
                 return;
             }
@@ -956,6 +975,7 @@ impl CineCastApp {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.field_mut(target).clear();
                     self.input_select_all = false;
+                    self.sync_input_to_config(target);
                     cx.notify();
                 }
                 return;
@@ -967,6 +987,7 @@ impl CineCastApp {
                 } else {
                     self.field_mut(target).pop();
                 }
+                self.sync_input_to_config(target);
                 cx.notify();
                 return;
             }
@@ -978,6 +999,7 @@ impl CineCastApp {
                             self.input_select_all = false;
                         }
                         self.field_mut(target).push_str(text.trim());
+                        self.sync_input_to_config(target);
                         cx.notify();
                     }
                 }
@@ -990,6 +1012,7 @@ impl CineCastApp {
                         self.input_select_all = false;
                     }
                     self.field_mut(target).push_str(ch);
+                    self.sync_input_to_config(target);
                     cx.notify();
                     return;
                 }
@@ -1103,6 +1126,7 @@ impl CineCastApp {
             TextFieldTarget::Url => &self.url_input,
             TextFieldTarget::Pin => &self.pin_input,
             TextFieldTarget::Name => &self.name_input,
+            TextFieldTarget::CustomDomain => &self.custom_domain_input,
         }
     }
 
@@ -1111,6 +1135,26 @@ impl CineCastApp {
             TextFieldTarget::Url => &mut self.url_input,
             TextFieldTarget::Pin => &mut self.pin_input,
             TextFieldTarget::Name => &mut self.name_input,
+            TextFieldTarget::CustomDomain => &mut self.custom_domain_input,
+        }
+    }
+
+    fn sync_input_to_config(&mut self, target: TextFieldTarget) {
+        match target {
+            TextFieldTarget::CustomDomain => {
+                self.config.custom_domain = self.custom_domain_input.clone();
+                self.config.save();
+            }
+            TextFieldTarget::Name if self.drawer == ActiveDrawer::Settings => {
+                let trimmed = self.name_input.trim();
+                self.config.display_name = if trimmed.is_empty() {
+                    "Desktop".to_string()
+                } else {
+                    trimmed.to_string()
+                };
+                self.config.save();
+            }
+            _ => {}
         }
     }
 
@@ -1120,6 +1164,7 @@ impl CineCastApp {
 
     /// Pixel-matched top bar mirroring CineCast React `TopBar.tsx` with Lucide SVG icons.
     fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         let is_host = self.is_host();
         let server_online = if self.is_remote_viewer {
             self.authenticated
@@ -1332,13 +1377,13 @@ impl CineCastApp {
                     .py(px(4.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(if join_active { ACCENT } else { BORDER }))
+                    .border_color(c(if join_active { accent.primary } else { BORDER }))
                     .bg(c(if join_active { ELEVATED } else { SURFACE }))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .text_xs()
-                    .text_color(c(if join_active { ACCENT } else { TEXT_SECONDARY }))
+                    .text_color(c(if join_active { accent.primary } else { TEXT_SECONDARY }))
                     .cursor_pointer()
                     .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1348,7 +1393,7 @@ impl CineCastApp {
                     .child(icon(
                         "icons/log-in.svg",
                         13.0,
-                        if join_active { ACCENT } else { TEXT_SECONDARY },
+                        if join_active { accent.primary } else { TEXT_SECONDARY },
                     ))
                     .child(self.t("Join", "Вхід")),
             );
@@ -1365,15 +1410,15 @@ impl CineCastApp {
                     .py(px(4.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(if share_active { ACCENT } else { BORDER }))
+                    .border_color(c(if share_active { accent.primary } else { BORDER }))
                     .bg(c(if share_active { ELEVATED } else { SURFACE }))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .text_xs()
-                    .text_color(c(if share_active { ACCENT } else { TEXT_PRIMARY }))
+                    .text_color(c(if share_active { accent.primary } else { TEXT_PRIMARY }))
                     .cursor_pointer()
-                    .hover(|s| s.border_color(c(ACCENT)))
+                    .hover(|s| s.border_color(c(accent.primary)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_drawer(ActiveDrawer::Share);
                         cx.notify();
@@ -1381,7 +1426,7 @@ impl CineCastApp {
                     .child(icon(
                         "icons/link-2.svg",
                         13.0,
-                        if share_active { ACCENT } else { TEXT_SECONDARY },
+                        if share_active { accent.primary } else { TEXT_SECONDARY },
                     ))
                     .child(copy_label),
             );
@@ -1408,8 +1453,8 @@ impl CineCastApp {
                     .py(px(4.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(ACCENT))
-                    .bg(c(if downloading { ELEVATED } else { ACCENT }))
+                    .border_color(c(accent.primary))
+                    .bg(c(if downloading { ELEVATED } else { accent.primary }))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -1424,7 +1469,7 @@ impl CineCastApp {
                                 .left(gpui::relative(bar_pos))
                                 .h(px(2.0))
                                 .w(gpui::relative(0.38))
-                                .bg(c(ACCENT)),
+                                .bg(c(accent.primary)),
                         )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1446,6 +1491,7 @@ impl CineCastApp {
             SyncStatus::SoftSync | SyncStatus::Buffering => STATUS_WARN,
             SyncStatus::Drift => STATUS_ERR,
         };
+        let settings_active = self.drawer == ActiveDrawer::Settings;
         right = right
             .child(
                 div()
@@ -1454,13 +1500,13 @@ impl CineCastApp {
                     .py(px(4.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(if hud_active { ACCENT } else { BORDER }))
+                    .border_color(c(if hud_active { accent.primary } else { BORDER }))
                     .bg(c(if hud_active { ELEVATED } else { SURFACE }))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .text_xs()
-                    .text_color(c(if hud_active { ACCENT } else { TEXT_SECONDARY }))
+                    .text_color(c(if hud_active { accent.primary } else { TEXT_SECONDARY }))
                     .cursor_pointer()
                     .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1488,6 +1534,38 @@ impl CineCastApp {
                         cx.notify();
                     }))
                     .child(self.config.lang.code()),
+            )
+            .child(
+                div()
+                    .id("topbar-settings")
+                    .w(px(26.0))
+                    .h(px(24.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if settings_active {
+                        accent.primary
+                    } else {
+                        BORDER
+                    }))
+                    .bg(c(if settings_active { ELEVATED } else { SURFACE }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).bg(c(HOVER)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_drawer(ActiveDrawer::Settings);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        "icons/settings.svg",
+                        13.0,
+                        if settings_active {
+                            accent.primary
+                        } else {
+                            TEXT_SECONDARY
+                        },
+                    )),
             )
             .child(div().w(px(1.0)).h(px(16.0)).bg(c(BORDER)))
             .child(
@@ -1634,6 +1712,7 @@ impl CineCastApp {
 
     /// Pixel-matched bottom transport bar with Lucide SVG icons, amber scrubber knob, and draggable volume/timeline sliders.
     fn render_transport(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         let target = if self.dragging_timeline {
             self.scrub_time
         } else {
@@ -1699,7 +1778,7 @@ impl CineCastApp {
                                         .bg(c(if live_active {
                                             STATUS_ERR
                                         } else if self.host_screen_starting {
-                                            ACCENT
+                                            accent.primary
                                         } else {
                                             TEXT_MUTED
                                         })),
@@ -1913,7 +1992,7 @@ impl CineCastApp {
                                         .h_full()
                                         .w(gpui::relative(0.25))
                                         .rounded_full()
-                                        .bg(c(ACCENT_HOVER)),
+                                        .bg(c(accent.hover)),
                                 )
                             })
                             .child(
@@ -1923,7 +2002,7 @@ impl CineCastApp {
                                     .left_0()
                                     .h_full()
                                     .rounded_full()
-                                    .bg(c(ACCENT))
+                                    .bg(c(accent.primary))
                                     .w(gpui::relative(played as f32)),
                             )
                             .child(
@@ -1935,7 +2014,7 @@ impl CineCastApp {
                                     .w(px(10.0))
                                     .h(px(10.0))
                                     .rounded_full()
-                                    .bg(c(ACCENT)),
+                                    .bg(c(accent.primary)),
                             ),
                     )
             })
@@ -2076,7 +2155,7 @@ impl CineCastApp {
                                                 },
                                                 15.0,
                                                 if self.config.muted {
-                                                    ACCENT
+                                                    accent.primary
                                                 } else {
                                                     TEXT_SECONDARY
                                                 },
@@ -2120,7 +2199,7 @@ impl CineCastApp {
                                                         div()
                                                             .h_full()
                                                             .rounded_full()
-                                                            .bg(c(ACCENT))
+                                                            .bg(c(accent.primary))
                                                             .w(gpui::relative(vol_ratio)),
                                                     )
                                                     .child(
@@ -2132,7 +2211,7 @@ impl CineCastApp {
                                                             .w(px(10.0))
                                                             .h(px(10.0))
                                                             .rounded_full()
-                                                            .bg(c(ACCENT)),
+                                                            .bg(c(accent.primary)),
                                                     ),
                                             ),
                                     )
@@ -2158,7 +2237,7 @@ impl CineCastApp {
                                     .h(px(24.0))
                                     .rounded(px(4.0))
                                     .border_1()
-                                    .border_color(c(if tracks_active { ACCENT } else { SURFACE }))
+                                    .border_color(c(if tracks_active { accent.primary } else { SURFACE }))
                                     .bg(c(if tracks_active { ELEVATED } else { SURFACE }))
                                     .flex()
                                     .items_center()
@@ -2173,7 +2252,7 @@ impl CineCastApp {
                                         "icons/subtitles.svg",
                                         15.0,
                                         if tracks_active {
-                                            ACCENT
+                                            accent.primary
                                         } else {
                                             TEXT_SECONDARY
                                         },
@@ -2218,6 +2297,7 @@ impl CineCastApp {
         target: TextFieldTarget,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let accent = self.accent();
         let focused = self.active_input == Some(target);
         let selected_all = focused && self.input_select_all && !value.is_empty();
         let display = if value.is_empty() {
@@ -2245,13 +2325,13 @@ impl CineCastApp {
                     .py(px(6.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(if focused { ACCENT } else { BORDER }))
-                    .bg(c(if selected_all { ACCENT_SOFT } else { BG }))
+                    .border_color(c(if focused { accent.primary } else { BORDER }))
+                    .bg(c(if selected_all { accent.soft } else { BG }))
                     .text_xs()
                     .text_color(c(if value.is_empty() {
                         TEXT_MUTED
                     } else if selected_all {
-                        ACCENT
+                        accent.primary
                     } else {
                         TEXT_PRIMARY
                     }))
@@ -2284,6 +2364,10 @@ impl CineCastApp {
             ActiveDrawer::Tracks => (
                 self.t("Audio & Subtitles", "Аудіо та субтитри"),
                 self.render_tracks_panel(cx).into_any_element(),
+            ),
+            ActiveDrawer::Settings => (
+                self.t("Settings", "Налаштування"),
+                self.render_settings_panel(cx).into_any_element(),
             ),
             ActiveDrawer::None => ("", div().into_any_element()),
         };
@@ -2340,6 +2424,7 @@ impl CineCastApp {
     }
 
     fn render_share_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         let Some(info) = self.host_info.clone() else {
             return div()
                 .text_xs()
@@ -2394,10 +2479,57 @@ impl CineCastApp {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(c(ACCENT))
+                            .text_color(c(accent.primary))
                             .child(info.room_pin.clone()),
                     ),
             )
+            .when_some(self.config.normalized_custom_domain(), |panel, base| {
+                let custom_url = format!("{base}/?key={}", info.room_key);
+                let host_label = base
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .to_string();
+                panel.child(
+                    div()
+                        .id("share-copy-custom-domain")
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(c(accent.primary))
+                        .bg(c(accent.soft))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .text_xs()
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(c(accent.hover)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(custom_url.clone()));
+                            let msg = this
+                                .t(
+                                    "Custom domain link copied",
+                                    "Посилання власного домену скопійовано",
+                                )
+                                .to_string();
+                            this.status_text = msg.clone();
+                            this.show_toast(msg);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_color(c(accent.primary))
+                                .child(self.t("Custom Domain", "Власний домен")),
+                        )
+                        .child(
+                            div()
+                                .text_color(c(TEXT_PRIMARY))
+                                .truncate()
+                                .child(host_label),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -2413,7 +2545,7 @@ impl CineCastApp {
                         div()
                             .id("share-refresh-links")
                             .text_xs()
-                            .text_color(c(ACCENT))
+                            .text_color(c(accent.primary))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(info) = &mut this.host_info {
@@ -2445,7 +2577,7 @@ impl CineCastApp {
                     .py(px(7.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(if is_mesh { ACCENT } else { BORDER_ACTIVE }))
+                    .border_color(c(if is_mesh { accent.primary } else { BORDER_ACTIVE }))
                     .bg(c(ELEVATED))
                     .flex()
                     .items_center()
@@ -2453,7 +2585,7 @@ impl CineCastApp {
                     .gap(px(8.0))
                     .text_xs()
                     .cursor_pointer()
-                    .hover(|s| s.border_color(c(ACCENT)))
+                    .hover(|s| s.border_color(c(accent.primary)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
                         let msg = if this.config.lang == crate::core::i18n::Lang::Uk {
@@ -2467,7 +2599,7 @@ impl CineCastApp {
                     }))
                     .child(
                         div()
-                            .text_color(c(if is_mesh { ACCENT } else { TEXT_PRIMARY }))
+                            .text_color(c(if is_mesh { accent.primary } else { TEXT_PRIMARY }))
                             .child(label),
                     )
                     .child(div().text_color(c(TEXT_SECONDARY)).child(ip))
@@ -2523,13 +2655,13 @@ impl CineCastApp {
                     .py(px(7.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(c(ACCENT))
-                    .bg(c(ACCENT_SOFT))
+                    .border_color(c(accent.primary))
+                    .bg(c(accent.soft))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_xs()
-                    .text_color(c(ACCENT))
+                    .text_color(c(accent.primary))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(t_url.clone()));
@@ -2586,7 +2718,7 @@ impl CineCastApp {
                 )
                 .child(
                     div()
-                        .text_color(c(if host_only { ACCENT } else { STATUS_OK }))
+                        .text_color(c(if host_only { accent.primary } else { STATUS_OK }))
                         .child(if host_only {
                             self.t("Host only", "Лише хост")
                         } else {
@@ -2597,6 +2729,7 @@ impl CineCastApp {
     }
 
     fn render_join_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         let mut recent_list = div().flex().flex_col().gap(px(4.0));
         for (idx, room) in self.config.recent_rooms.iter().enumerate() {
             let url_clone = room.url.clone();
@@ -2656,14 +2789,14 @@ impl CineCastApp {
                     .id("join-connect-btn")
                     .py(px(7.0))
                     .rounded(px(4.0))
-                    .bg(c(ACCENT))
+                    .bg(c(accent.primary))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_xs()
                     .text_color(c(BG))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(ACCENT_HOVER)))
+                    .hover(|s| s.bg(c(accent.hover)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_input = None;
                         this.connect_remote();
@@ -2788,6 +2921,7 @@ impl CineCastApp {
     }
 
     fn render_tracks_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         let mut audio_box = div().flex().flex_col().gap(px(4.0));
         let mut sub_box = div().flex().flex_col().gap(px(4.0));
 
@@ -2804,10 +2938,10 @@ impl CineCastApp {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .border_1()
-                            .border_color(c(if selected { ACCENT } else { BORDER }))
-                            .bg(c(if selected { ACCENT_SOFT } else { ELEVATED }))
+                            .border_color(c(if selected { accent.primary } else { BORDER }))
+                            .bg(c(if selected { accent.soft } else { ELEVATED }))
                             .text_xs()
-                            .text_color(c(if selected { ACCENT } else { TEXT_SECONDARY }))
+                            .text_color(c(if selected { accent.primary } else { TEXT_SECONDARY }))
                             .truncate()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2825,10 +2959,10 @@ impl CineCastApp {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .border_1()
-                            .border_color(c(if selected { ACCENT } else { BORDER }))
-                            .bg(c(if selected { ACCENT_SOFT } else { ELEVATED }))
+                            .border_color(c(if selected { accent.primary } else { BORDER }))
+                            .bg(c(if selected { accent.soft } else { ELEVATED }))
                             .text_xs()
-                            .text_color(c(if selected { ACCENT } else { TEXT_SECONDARY }))
+                            .text_color(c(if selected { accent.primary } else { TEXT_SECONDARY }))
                             .truncate()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2985,7 +3119,556 @@ impl CineCastApp {
             )
     }
 
+    fn settings_section_title(&self, title: &'static str) -> impl IntoElement {
+        div()
+            .pt(px(6.0))
+            .border_t_1()
+            .border_color(c(BORDER))
+            .text_xs()
+            .text_color(c(TEXT_MUTED))
+            .child(title)
+    }
+
+    fn render_settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
+        let current_accent = self.config.accent;
+        let current_lang = self.config.lang;
+        let current_autohide = self.config.autohide_ms;
+        let current_hwdec = self.config.hwdec_enabled;
+        let current_cache_mb = self.config.cache_mb;
+        let current_relaxed = self.config.relaxed_sync;
+        let recent_count = self.config.recent_rooms.len();
+
+        let accent_row = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(AccentPreset::all().into_iter().map(|preset| {
+                let pal = preset.palette();
+                let active = current_accent == preset;
+                let label = match preset {
+                    AccentPreset::Amber => self.t("Amber", "Бурштин"),
+                    AccentPreset::Cobalt => self.t("Cobalt", "Кобальт"),
+                    AccentPreset::Emerald => self.t("Emerald", "Смарагд"),
+                    AccentPreset::Slate => self.t("Slate", "Графіт"),
+                };
+                div()
+                    .id(SharedString::from(format!("accent-{preset:?}")))
+                    .w(px(128.0))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if active { pal.primary } else { BORDER }))
+                    .bg(c(if active { pal.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .text_xs()
+                    .text_color(c(if active {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(pal.primary)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.config.accent = preset;
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(10.0))
+                            .h(px(10.0))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(c(pal.primary)),
+                    )
+                    .child(label)
+            }));
+
+        let lang_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id("settings-lang-en")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if current_lang == crate::core::i18n::Lang::En {
+                        accent.primary
+                    } else {
+                        BORDER
+                    }))
+                    .bg(c(if current_lang == crate::core::i18n::Lang::En {
+                        accent.soft
+                    } else {
+                        ELEVATED
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if current_lang == crate::core::i18n::Lang::En {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.lang = crate::core::i18n::Lang::En;
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child("English (EN)"),
+            )
+            .child(
+                div()
+                    .id("settings-lang-uk")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if current_lang == crate::core::i18n::Lang::Uk {
+                        accent.primary
+                    } else {
+                        BORDER
+                    }))
+                    .bg(c(if current_lang == crate::core::i18n::Lang::Uk {
+                        accent.soft
+                    } else {
+                        ELEVATED
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if current_lang == crate::core::i18n::Lang::Uk {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.lang = crate::core::i18n::Lang::Uk;
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child("Українська (UA)"),
+            );
+
+        let autohide_row = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .children(
+                [
+                    (2500u64, "2.5s"),
+                    (5000u64, "5s"),
+                    (0u64, self.t("Off", "Вимк.")),
+                ]
+                .into_iter()
+                .map(|(ms, label)| {
+                    let active = current_autohide == ms;
+                    div()
+                        .id(("settings-autohide", ms as usize))
+                        .flex_1()
+                        .py(px(5.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(c(if active { accent.primary } else { BORDER }))
+                        .bg(c(if active { accent.soft } else { ELEVATED }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(c(if active {
+                            accent.primary
+                        } else {
+                            TEXT_SECONDARY
+                        }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.config.autohide_ms = ms;
+                            this.controls_hidden = false;
+                            this.config.save();
+                            cx.notify();
+                        }))
+                        .child(label)
+                }),
+            );
+
+        let hwdec_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id("settings-hwdec-auto")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if current_hwdec { accent.primary } else { BORDER }))
+                    .bg(c(if current_hwdec { accent.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if current_hwdec {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.config.hwdec_enabled {
+                            this.config.hwdec_enabled = true;
+                            this.config.save();
+                            if this.room_state.mode == RoomMode::Cinema && this.mpv.is_active() {
+                                this.loaded_revision = 0;
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .child(self.t("Auto (GPU)", "Авто (GPU)")),
+            )
+            .child(
+                div()
+                    .id("settings-hwdec-cpu")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if !current_hwdec { accent.primary } else { BORDER }))
+                    .bg(c(if !current_hwdec { accent.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if !current_hwdec {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.config.hwdec_enabled {
+                            this.config.hwdec_enabled = false;
+                            this.config.save();
+                            if this.room_state.mode == RoomMode::Cinema && this.mpv.is_active() {
+                                this.loaded_revision = 0;
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .child("CPU"),
+            );
+
+        let cache_row = div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .children([32u32, 64u32, 128u32].into_iter().map(|mb| {
+                let active = current_cache_mb == mb;
+                div()
+                    .id(("settings-cache", mb as usize))
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if active { accent.primary } else { BORDER }))
+                    .bg(c(if active { accent.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if active {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.config.cache_mb = mb;
+                        this.mpv.set_cache_mb(mb);
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child(format!("{mb} MB"))
+            }));
+
+        let sync_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id("settings-sync-normal")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if !current_relaxed { accent.primary } else { BORDER }))
+                    .bg(c(if !current_relaxed { accent.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if !current_relaxed {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.relaxed_sync = false;
+                        this.sync_engine.relaxed = false;
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child(self.t("Normal (0.3s)", "Звич. (0.3s)")),
+            )
+            .child(
+                div()
+                    .id("settings-sync-relaxed")
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(if current_relaxed { accent.primary } else { BORDER }))
+                    .bg(c(if current_relaxed { accent.soft } else { ELEVATED }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(c(if current_relaxed {
+                        accent.primary
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.relaxed_sync = true;
+                        this.sync_engine.relaxed = true;
+                        this.config.save();
+                        cx.notify();
+                    }))
+                    .child(self.t("Relaxed (0.6s)", "М'який (0.6s)")),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            // 1. Appearance
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(TEXT_MUTED))
+                    .child(self.t("Appearance", "Зовнішній вигляд")),
+            )
+            .child(accent_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Language", "Мова")),
+                    )
+                    .child(lang_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Auto-hide bars", "Автоприховування панелей")),
+                    )
+                    .child(autohide_row),
+            )
+            // 2. Network & Profile
+            .child(self.settings_section_title(self.t("Network & Profile", "Мережа та профіль")))
+            .child(self.render_input_box(
+                "settings-input-name",
+                self.t("Display Name", "Ваше ім'я"),
+                &self.name_input,
+                "Desktop",
+                TextFieldTarget::Name,
+                cx,
+            ))
+            .child(self.render_input_box(
+                "settings-input-domain",
+                self.t("Custom Domain", "Власний домен"),
+                &self.custom_domain_input,
+                "https://watch.example.xyz",
+                TextFieldTarget::CustomDomain,
+                cx,
+            ))
+            .child(
+                div()
+                    .id("settings-clear-recent")
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(c(BORDER))
+                    .bg(c(ELEVATED))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(c(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.recent_rooms.clear();
+                        this.config.save();
+                        this.show_toast(
+                            this.t("Recent rooms cleared", "Історію кімнат очищено"),
+                        );
+                        cx.notify();
+                    }))
+                    .child(self.t("Clear Recent Rooms", "Очистити останні кімнати"))
+                    .child(
+                        div()
+                            .text_color(c(TEXT_MUTED))
+                            .child(format!("{recent_count}")),
+                    ),
+            )
+            // 3. Playback & Sync
+            .child(self.settings_section_title(
+                self.t("Playback & Sync", "Відтворення та синхронізація"),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("HW Decode", "GPU декодування")),
+                    )
+                    .child(hwdec_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Buffer Cache", "Буфер відео")),
+                    )
+                    .child(cache_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Sync Profile", "Профіль синхронізації")),
+                    )
+                    .child(sync_row),
+            )
+            // 4. App
+            .child(self.settings_section_title(self.t("App", "Програма")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_xs()
+                    .child(
+                        div()
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(self.t("Version", "Версія")),
+                    )
+                    .child(
+                        div()
+                            .text_color(c(accent.primary))
+                            .child(format!("v{}", crate::core::whats_new::CURRENT_VERSION)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("settings-check-updates")
+                            .flex_1()
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(c(BORDER_ACTIVE))
+                            .bg(c(ELEVATED))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(c(TEXT_PRIMARY))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(HOVER)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                crate::core::updater::spawn_update_check(this.update_tx.clone());
+                                this.show_toast(this.t(
+                                    "Checking for updates...",
+                                    "Перевірка оновлень...",
+                                ));
+                                cx.notify();
+                            }))
+                            .child(self.t("Check Updates", "Перевірити оновлення")),
+                    )
+                    .child(
+                        div()
+                            .id("settings-whats-new")
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(c(BORDER))
+                            .bg(c(ELEVATED))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(c(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(c(BORDER_ACTIVE)).text_color(c(TEXT_PRIMARY)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_whats_new = true;
+                                this.drawer = ActiveDrawer::None;
+                                cx.notify();
+                            }))
+                            .child(self.t("What's New", "Що нового")),
+                    ),
+            )
+    }
+
     fn render_stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         if self.authenticated && self.room_state.mode == RoomMode::Screen {
             let is_host = self.is_host();
             let screen_active = self.host_screen_active;
@@ -3227,7 +3910,7 @@ impl CineCastApp {
                                                     .justify_center()
                                                     .border_b_2()
                                                     .border_color(if active_tab == 0 {
-                                                        c(ACCENT)
+                                                        c(accent.primary)
                                                     } else {
                                                         gpui::rgba(0x0000_0000)
                                                     })
@@ -3260,7 +3943,7 @@ impl CineCastApp {
                                                     .justify_center()
                                                     .border_b_2()
                                                     .border_color(if active_tab == 1 {
-                                                        c(ACCENT)
+                                                        c(accent.primary)
                                                     } else {
                                                         gpui::rgba(0x0000_0000)
                                                     })
@@ -3349,7 +4032,7 @@ impl CineCastApp {
                                                                     .rounded(px(6.0))
                                                                     .border_1()
                                                                     .border_color(c(if selected {
-                                                                        ACCENT
+                                                                        accent.primary
                                                                     } else {
                                                                         BORDER
                                                                     }))
@@ -3447,7 +4130,7 @@ impl CineCastApp {
                                                     .py(px(4.0))
                                                     .rounded(px(4.0))
                                                     .border_1()
-                                                    .border_color(c(if active { ACCENT } else { BORDER }))
+                                                    .border_color(c(if active { accent.primary } else { BORDER }))
                                                     .bg(c(if active { ELEVATED } else { BG }))
                                                     .text_xs()
                                                     .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
@@ -3482,7 +4165,7 @@ impl CineCastApp {
                                                     .py(px(4.0))
                                                     .rounded(px(4.0))
                                                     .border_1()
-                                                    .border_color(c(if active { ACCENT } else { BORDER }))
+                                                    .border_color(c(if active { accent.primary } else { BORDER }))
                                                     .bg(c(if active { ELEVATED } else { BG }))
                                                     .text_xs()
                                                     .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
@@ -3523,7 +4206,7 @@ impl CineCastApp {
                                                 .py(px(4.0))
                                                 .rounded(px(4.0))
                                                 .border_1()
-                                                .border_color(c(if active { ACCENT } else { BORDER }))
+                                                .border_color(c(if active { accent.primary } else { BORDER }))
                                                 .bg(c(if active { ELEVATED } else { BG }))
                                                 .text_xs()
                                                 .text_color(c(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
@@ -3586,13 +4269,13 @@ impl CineCastApp {
                                             } else if starting {
                                                 ELEVATED
                                             } else {
-                                                ACCENT
+                                                accent.primary
                                             }))
                                             .border_1()
                                             .border_color(c(if screen_active {
                                                 STATUS_ERR
                                             } else {
-                                                ACCENT
+                                                accent.primary
                                             }))
                                             .text_xs()
                                             .text_color(c(if screen_active || starting {
@@ -3658,7 +4341,7 @@ impl CineCastApp {
                                             .px(px(14.0))
                                             .py(px(6.0))
                                             .rounded(px(4.0))
-                                            .bg(c(ACCENT))
+                                            .bg(c(accent.primary))
                                             .text_xs()
                                             .text_color(c(BG))
                                             .cursor_pointer()
@@ -3749,14 +4432,14 @@ impl CineCastApp {
                                     .px(px(14.0))
                                     .py(px(7.0))
                                     .rounded(px(4.0))
-                                    .bg(c(ACCENT))
+                                    .bg(c(accent.primary))
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
                                     .text_xs()
                                     .text_color(c(BG))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(c(ACCENT_HOVER)))
+                                    .hover(|s| s.bg(c(accent.hover)))
                                     .on_click(cx.listener(|this, _, _, _| {
                                         this.spawn_movie_picker();
                                     }))
@@ -3799,6 +4482,7 @@ impl CineCastApp {
 
 impl Render for CineCastApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = self.accent();
         if !self.initial_focus_done {
             self.initial_focus_done = true;
             window.focus(&self.focus_handle, cx);
@@ -3866,7 +4550,7 @@ impl Render for CineCastApp {
                             .p(px(20.0))
                             .rounded(px(6.0))
                             .border_1()
-                            .border_color(c(ACCENT))
+                            .border_color(c(accent.primary))
                             .bg(c(SURFACE))
                             .flex()
                             .flex_col()
@@ -3887,11 +4571,11 @@ impl Render for CineCastApp {
                                             .px(px(8.0))
                                             .py(px(2.0))
                                             .rounded(px(4.0))
-                                            .bg(c(ACCENT_SOFT))
+                                            .bg(c(accent.soft))
                                             .border_1()
-                                            .border_color(c(ACCENT))
+                                            .border_color(c(accent.primary))
                                             .text_xs()
-                                            .text_color(c(ACCENT))
+                                            .text_color(c(accent.primary))
                                             .child(format!("v{}", wn.version)),
                                     ),
                             )
@@ -3914,7 +4598,7 @@ impl Render for CineCastApp {
                                                     .h(px(5.0))
                                                     .rounded_full()
                                                     .flex_shrink_0()
-                                                    .bg(c(ACCENT)),
+                                                    .bg(c(accent.primary)),
                                             )
                                             .child(
                                                 div()
@@ -3954,7 +4638,7 @@ impl Render for CineCastApp {
                                             .px(px(14.0))
                                             .py(px(6.0))
                                             .rounded(px(4.0))
-                                            .bg(c(ACCENT))
+                                            .bg(c(accent.primary))
                                             .text_xs()
                                             .text_color(c(BG))
                                             .cursor_pointer()
@@ -3984,7 +4668,7 @@ impl Render for CineCastApp {
                         .py(px(6.0))
                         .rounded(px(4.0))
                         .border_1()
-                        .border_color(c(ACCENT))
+                        .border_color(c(accent.primary))
                         .bg(c(SURFACE))
                         .text_xs()
                         .text_color(c(TEXT_PRIMARY))

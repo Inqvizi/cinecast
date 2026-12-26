@@ -15,24 +15,24 @@ pub fn current_whats_new(lang: Lang) -> WhatsNewContent {
     match lang {
         Lang::Uk => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.17",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.18",
             title: "Що нового в CineCast",
             items: &[
-                "Повністю прибрано tokio::fs::File::open у сервері (включаючи завантаження інсталятора): 0 ризику крашу 0xc0000409 (Handle::synchronous_read).",
-                "Потокове читання файлів працює через безпечний пул spawn_blocking із контролем пам'яті.",
-                "Автоматичне логування крашів у %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
-                "Автовизначення Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN і Porthole.",
+                "Нова панель налаштувань (іконка шестерні у верхній панелі): зовнішній вигляд, мережа, плеєр і оновлення в одному місці.",
+                "Кольорові теми акценту: Бурштин (Amber), Кобальт (Cobalt), Смарагд (Emerald) і Графіт (Slate) з миттєвим застосуванням.",
+                "Підтримка власного домену (Custom Domain) у Share Room — копіювання посилання в 1 клік прямо з ?key=...",
+                "Перемикачі автоприховування панелей (2.5s / 5s / Вимк.), HW Decode (Авто / CPU), буфера відео (32 / 64 / 128 MB) та профілю синхронізації (Normal / Relaxed).",
             ],
         },
         Lang::En => WhatsNewContent {
             version: CURRENT_VERSION,
-            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.17",
+            release_url: "https://github.com/Inqvizi/cinecast/releases/tag/v0.2.18",
             title: "What's New in CineCast",
             items: &[
-                "Removed the last tokio::fs::File::open in the server (installer download route): zero remaining Handle::synchronous_read abort risk.",
-                "All file streaming runs via safe non-overlapped std::fs::File reads on spawn_blocking.",
-                "Automatic crash logging to %LOCALAPPDATA%\\Programs\\CineCast\\crash.log.",
-                "Auto-detection for Tailscale, Radmin VPN, Hamachi, ZeroTier, WireGuard, LAN, and Porthole.",
+                "New Settings drawer (gear icon in the top bar): appearance, network, playback, and app controls in one place.",
+                "Live accent theme presets: Amber, Cobalt, Emerald, and Slate — applied instantly and saved locally.",
+                "Custom Domain support in Share Room for 1-click copying of your own HTTPS tunnel link with ?key=...",
+                "Added toggles for bar auto-hide (2.5s / 5s / Off), HW Decode (Auto / CPU), Buffer Cache (32 / 64 / 128 MB), and Sync Profile (Normal / Relaxed).",
             ],
         },
     }

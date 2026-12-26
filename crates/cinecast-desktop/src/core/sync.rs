@@ -36,6 +36,7 @@ impl DriftDecision {
 pub struct SyncEngine {
     pub clock_offset_ms: i64,
     pub best_rtt_ms: Option<u32>,
+    pub relaxed: bool,
     sample_count: u8,
     suppress_until: Option<Instant>,
 }
@@ -51,6 +52,7 @@ impl SyncEngine {
         Self {
             clock_offset_ms: 0,
             best_rtt_ms: None,
+            relaxed: false,
             sample_count: 0,
             suppress_until: None,
         }
@@ -119,17 +121,24 @@ impl SyncEngine {
             };
         }
 
-        if abs_drift < SYNCED_THRESHOLD_SEC {
+        let (synced_thresh, hard_seek_thresh, slow_speed, fast_speed) = if self.relaxed {
+            (0.60, 3.50, 0.97, 1.03)
+        } else {
+            (
+                SYNCED_THRESHOLD_SEC,
+                HARD_SEEK_THRESHOLD_SEC,
+                SOFT_SYNC_SLOW,
+                SOFT_SYNC_FAST,
+            )
+        };
+
+        if abs_drift < synced_thresh {
             DriftDecision::Synced {
                 speed: 1.0,
                 drift_ms,
             }
-        } else if abs_drift <= HARD_SEEK_THRESHOLD_SEC {
-            let speed = if drift > 0.0 {
-                SOFT_SYNC_SLOW
-            } else {
-                SOFT_SYNC_FAST
-            };
+        } else if abs_drift <= hard_seek_thresh {
+            let speed = if drift > 0.0 { slow_speed } else { fast_speed };
             DriftDecision::SoftSync { speed, drift_ms }
         } else {
             DriftDecision::HardSeek {
@@ -196,6 +205,30 @@ mod tests {
             DriftDecision::HardSeek {
                 target_time: 10.0,
                 drift_ms: 2500
+            }
+        );
+
+        let mut relaxed = SyncEngine::new();
+        relaxed.relaxed = true;
+        assert_eq!(
+            relaxed.evaluate_drift(10.45, 10.0, true),
+            DriftDecision::Synced {
+                speed: 1.0,
+                drift_ms: 450
+            }
+        );
+        assert_eq!(
+            relaxed.evaluate_drift(12.5, 10.0, true),
+            DriftDecision::SoftSync {
+                speed: 0.97,
+                drift_ms: 2500
+            }
+        );
+        assert_eq!(
+            relaxed.evaluate_drift(14.0, 10.0, true),
+            DriftDecision::HardSeek {
+                target_time: 10.0,
+                drift_ms: 4000
             }
         );
     }

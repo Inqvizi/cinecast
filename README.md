@@ -11,8 +11,8 @@
 
 | | x64 (Windows 10/11) |
 | --- | --- |
-| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.17/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
-| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.17/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
+| **Installer (Recommended)** | [CineCast-Setup.exe](https://github.com/Inqvizi/cinecast/releases/download/v0.2.18/CineCast-Setup.exe) (auto-updating GPUI desktop, `~61 MB RAM`) |
+| **Portable ZIP** | [CineCast-GPUI-Win64.zip](https://github.com/Inqvizi/cinecast/releases/download/v0.2.18/CineCast-GPUI-Win64.zip) (`libmpv-2.dll` + embedded web UI) |
 | **Browser viewer** | No install needed — open the host's invite link |
 
 Not sure what your friends need? Only the **host** needs to run CineCast — friends can join straight from any browser (no install!), or unpack `CineCast-GPUI-Win64.zip` for native **~62 MB RAM** DirectX 11 playback with zero transcoding and low-latency screen share.
@@ -78,6 +78,7 @@ If CineCast is useful for your movie nights, a ⭐ on GitHub helps other people 
 - **VLC-Style Seeking & Resume:** Buffer bar, hover timecode preview, drag scrubbing, double-click zones (`-10s` / fullscreen / `+10s`), `Ctrl+G` jump-to-time modal, and `localStorage` auto-resume per filename.
 - **Access Control & Permissions:** Rooms require `?key=<token>` or a 4-digit PIN. Mode switching, file opening, `.srt` uploads, and tunnel control are always host-only. `Play` / `Pause` / `Seek` follow the host's **Host only ↔ Everyone** toggle (enforced server-side).
 - **One-Click Sharing:** Auto-detects **Tailscale**, **Radmin VPN**, **Hamachi**, **ZeroTier**, **WireGuard**, **LAN**, and **Porthole (Steam TCP port sharing)** right inside the Share panel — or spin up a temporary `trycloudflare.com` Quick Tunnel with automatic retry & `--protocol http2`. Closing CineCast terminates all spawned processes and deletes temporary HLS directories.
+- **Settings & Accent Themes:** Gear icon in the top bar opens a utilitarian Settings drawer with 4 live accent presets (**Amber**, **Cobalt**, **Emerald**, **Slate**), language (`EN / UA`), bar auto-hide (`2.5s / 5s / Off`), Display Name, **Custom Domain** (1-click copy inside Share Room), Clear Recent Rooms, HW Decode (`Auto / CPU`), Buffer Cache (`32 / 64 / 128 MB`), Sync Profile (`Normal / Relaxed`), Check Updates, and What's New.
 - **Per-Viewer Independence:** Volume, Mute, Fullscreen (`F`), auto-hiding top/bottom bars (`2.5 s` idle), Telemetry HUD (`H`), and language (`EN / UA`) are strictly local to each viewer.
 - **Native Rust Desktop (`crates/cinecast-desktop`):** GPU-rendered **GPUI 0.3 (DirectX 11)** desktop app with in-process **`libmpv-2.dll`** (`~61 MB RAM`), embedded web UI (`rust-embed`), built-in `1.1.1.1` DoH DNS fallback for Cloudflare tunnels, **window & full-screen DXGI capture**, resolution (`720p/1080p/1440p`), FPS (`30/60`), bitrate (`4–12 Mbps`), optional host self-preview toggle (off by default to save CPU/RAM), low-latency **`MPEG-TS` live streaming** (`~0.5 s`) viewable in both the desktop app and any browser (`mpegts.js`), and an offline **What's New** dialog after upgrades.
 
@@ -117,7 +118,7 @@ flowchart LR
 
 ## Install
 
-- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.17/CineCast-Setup.exe) (39.26 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
+- **Host (Windows 10/11 x64):** Download [`CineCast-Setup.exe`](https://github.com/Inqvizi/cinecast/releases/download/v0.2.18/CineCast-Setup.exe) (39.28 MB NSIS installer, bundles `cinecast-desktop.exe` + `libmpv-2.dll` + embedded web UI) and run it. No admin rights required (per-user install to `%LOCALAPPDATA%\Programs\CineCast`).
 - **Automatic tools setup (zero manual install):** On first use, CineCast automatically downloads lightweight official builds of `ffmpeg` / `ffprobe` and `cloudflared` into `%LOCALAPPDATA%\Programs\CineCast\bin` in the background (existing `PATH` or `CINECAST_*` overrides are reused if present). Downloaded tools persist across app updates.
 - **Friends (Browser):** Just open the invite link — nothing to install.
 - **Friends (Desktop App):** Download `CineCast-Setup.exe` or `CineCast-GPUI-Win64.zip` from GitHub Releases for native `~61 MB RAM` DirectX 11 playback with zero transcoding and low-latency screen share.

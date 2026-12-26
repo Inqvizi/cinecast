@@ -3,6 +3,7 @@ use std::{fs, path::PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::core::i18n::Lang;
+use crate::ui::theme::AccentPreset;
 
 const MAX_RECENT_ROOMS: usize = 6;
 
@@ -28,6 +29,11 @@ pub struct DesktopConfig {
     pub mpv_override_path: Option<String>,
     pub last_seen_version: String,
     pub recent_rooms: Vec<RecentRoom>,
+    pub accent: AccentPreset,
+    pub custom_domain: String,
+    pub cache_mb: u32,
+    pub relaxed_sync: bool,
+    pub autohide_ms: u64,
 }
 
 impl Default for DesktopConfig {
@@ -45,6 +51,11 @@ impl Default for DesktopConfig {
             mpv_override_path: None,
             last_seen_version: String::new(),
             recent_rooms: Vec::new(),
+            accent: AccentPreset::Amber,
+            custom_domain: String::new(),
+            cache_mb: 64,
+            relaxed_sync: false,
+            autohide_ms: 3000,
         }
     }
 }
@@ -92,6 +103,18 @@ impl DesktopConfig {
         );
         self.recent_rooms.truncate(MAX_RECENT_ROOMS);
     }
+
+    pub fn normalized_custom_domain(&self) -> Option<String> {
+        let trimmed = self.custom_domain.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            Some(trimmed.to_string())
+        } else {
+            Some(format!("https://{trimmed}"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -110,5 +133,33 @@ mod tests {
         cfg.push_recent_room("http://host:7".into(), "Room 7 again".into(), 20);
         assert_eq!(cfg.recent_rooms.len(), MAX_RECENT_ROOMS);
         assert_eq!(cfg.recent_rooms[0].url, "http://host:7");
+    }
+
+    #[test]
+    fn deserializes_empty_config_with_defaults() {
+        let cfg: DesktopConfig = serde_json::from_str("{}").expect("empty json");
+        assert_eq!(cfg.accent, AccentPreset::Amber);
+        assert_eq!(cfg.custom_domain, "");
+        assert_eq!(cfg.cache_mb, 64);
+        assert!(!cfg.relaxed_sync);
+        assert_eq!(cfg.autohide_ms, 3000);
+    }
+
+    #[test]
+    fn normalizes_custom_domain() {
+        let mut cfg = DesktopConfig::default();
+        assert_eq!(cfg.normalized_custom_domain(), None);
+
+        cfg.custom_domain = "  watch.example.xyz/  ".into();
+        assert_eq!(
+            cfg.normalized_custom_domain().as_deref(),
+            Some("https://watch.example.xyz")
+        );
+
+        cfg.custom_domain = "http://local.test:8080/".into();
+        assert_eq!(
+            cfg.normalized_custom_domain().as_deref(),
+            Some("http://local.test:8080")
+        );
     }
 }
